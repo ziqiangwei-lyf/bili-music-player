@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141924">
+  <title>声轨 · Bili Music</title>
+</head>
+<body>
+  <div class="layout">
+    <aside class="rail">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">声</span><div><strong>声轨</strong><small>BILI MUSIC</small></div></div>
+      <nav aria-label="曲库">
+        <button data-tab="discover" aria-current="page">发现音乐</button>
+        <button data-tab="favorites">我的收藏</button>
+        <button data-tab="playlists">歌单</button>
+        <button data-tab="history">最近播放</button>
+      </nav>
+      <button id="sync-open" class="sync-open">双端同步</button>
+    </aside>
+    <main>
+      <section id="discovery">
+        <div class="hero">
+          <div class="hero-copy">
+            <h1>今天听什么？</h1>
+            <p>在 B 站找喜欢的翻唱、现场和动画原声。</p>
+            <form id="search-form" class="search">
+              <input id="keyword" aria-label="搜索 B 站音乐" type="search" maxlength="100" placeholder="歌名、歌手或动画名" required>
+              <button type="submit">搜歌</button>
+            </form>
+          </div>
+        </div>
+        <div id="suggestions" class="suggestions" aria-label="快速搜索">
+          <button data-query="初音未来 千本樱">千本樱</button>
+          <button data-query="YOASOBI 群青">YOASOBI</button>
+          <button data-query="动画 OP 现场">动画 OP</button>
+        </div>
+      </section>
+      <section class="collection" aria-labelledby="collection-title">
+        <div class="section-heading">
+          <div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">输入关键词，或试试上面的搜索。</p></div>
+          <button id="playlist-new" hidden>新建歌单</button>
+        </div>
+        <ul id="playlist-list" class="playlist-list" hidden></ul>
+        <ul id="tracks" class="track-list"></ul>
+        <button id="more" hidden>下一页</button>
+      </section>
+    </main>
+    <aside id="now-playing" class="now" aria-labelledby="now-title">
+      <div class="panel-heading">
+        <h2 id="now-title">正在播放</h2>
+        <button id="queue-open" aria-label="查看播放队列">队列</button>
+      </div>
+      <div id="player-wrap" class="player-wrap">
+        <div id="player-empty" class="player-empty">选一首歌开始播放</div>
+        <iframe id="player" title="哔哩哔哩播放器" allow="autoplay; fullscreen" allowfullscreen hidden></iframe>
+      </div>
+      <p id="player-status" class="muted" role="status"></p>
+      <a id="source-link" href="https://www.bilibili.com/" target="_blank" rel="noopener noreferrer" hidden>在 B 站打开原视频</a>
+      <section class="lyrics" aria-labelledby="lyrics-title">
+        <div class="panel-heading">
+          <h3 id="lyrics-title">歌词</h3>
+          <button id="lyric-pick" disabled>导入 LRC</button>
+          <input id="lyric-input" type="file" accept=".lrc,text/plain" hidden>
+        </div>
+        <div id="lyrics" tabindex="0"><p class="muted">暂无歌词</p></div>
+      </section>
+    </aside>
+  </div>
+  <footer class="dock" aria-label="播放控制">
+    <button id="now-jump" class="current"><strong id="current-title">声轨</strong><small id="current-artist">选一首歌开始播放</small></button>
+    <div class="transport">
+      <button id="previous" aria-label="上一首" disabled></button>
+      <button id="play" class="play" aria-label="播放" disabled></button>
+      <button id="next" aria-label="下一首" disabled></button>
+      <button id="mode" aria-label="播放模式：顺序播放" title="切换播放模式"></button>
+    </div>
+    <div class="progress">
+      <span id="elapsed">0:00</span>
+      <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
+      <span id="duration">0:00</span>
+    </div>
+    <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" disabled>
+  </footer>
+  <dialog id="playlist-dialog">
+    <form id="playlist-form">
+      <h2 id="playlist-dialog-title">新建歌单</h2>
+      <label for="playlist-choice" id="playlist-choice-label" hidden>已有歌单</label>
+      <select id="playlist-choice" hidden></select>
+      <label for="playlist-name">新歌单名称</label>
+      <input id="playlist-name" maxlength="60">
+      <p id="playlist-note" class="muted" role="status"></p>
+      <div class="dialog-actions"><button type="button" data-close="playlist-dialog">取消</button><button class="primary" type="submit">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="queue-dialog">
+    <div class="panel-heading"><h2>播放队列</h2><button data-close="queue-dialog">关闭</button></div>
+    <ol id="queue-list"></ol>
+  </dialog>
+  <dialog id="sync-dialog">
+    <form id="sync-form">
+      <h2>双端同步</h2>
+      <p class="muted">两台设备输入相同的同步密钥。同步收藏、歌单和最近播放。</p>
+      <label for="sync-key">同步密钥</label>
+      <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
+      <p id="sync-status" class="muted" role="status"></p>
+      <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
+      <div class="dialog-actions"><button type="button" id="sync-disconnect">断开</button><button type="button" data-close="sync-dialog">关闭</button><button type="submit" class="primary">同步</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>

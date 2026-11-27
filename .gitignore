@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars*
+.env*
+src-tauri/target/
+src-tauri/gen/android/
+*.jks
+*.keystore

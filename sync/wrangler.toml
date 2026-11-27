@@ -1,0 +1,12 @@
+name = "bili-music-sync"
+main = "worker.js"
+compatibility_date = "2026-11-26"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bili-music-library"
+# Replace this local-only placeholder with the new D1 ID before remote deployment.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

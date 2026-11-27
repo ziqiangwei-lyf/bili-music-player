@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Bili Music Player",
+  "version": "0.1.0",
+  "identifier": "com.robin.bilimusic",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Bili Music Player",
+        "width": 1220,
+        "height": 820,
+        "minWidth": 640,
+        "minHeight": 560,
+        "create": false
+      }
+    ],
+    "security": {
+      "capabilities": ["main"],
+      "csp": {
+        "default-src": "'self'",
+        "connect-src": "'self' ipc: http://ipc.localhost https://bili-music-sync.plaud-academy.workers.dev",
+        "img-src": "'self' data: https://*.hdslb.com https://*.biliimg.com",
+        "frame-src": "https://player.bilibili.com",
+        "style-src": "'self' 'unsafe-inline'",
+        "object-src": "'none'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+  },
+  "plugins": {
+    "http": {
+      "scopeRedirects": true
+    }
+  }
+}
