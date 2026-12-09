@@ -1,21 +1,36 @@
 {
   "identifier": "main",
   "description": "Local player window with scoped Bilibili search, original links, and library sync",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     {
       "identifier": "http:default",
       "allow": [
-        {"url": "https://search.bilibili.com/video*"},
-        {"url": "https://api.bilibili.com/x/web-interface/search/type*"},
-        {"url": "https://bili-music-sync.plaud-academy.workers.dev/api/*"}
+        {
+          "url": "https://api.bilibili.com/x/web-interface/search/type*"
+        },
+        {
+          "url": "https://api.bilibili.com/x/web-interface/view*"
+        },
+        {
+          "url": "https://api.bilibili.com/x/player/playurl*"
+        },
+        {
+          "url": "https://bili-music-sync.plaud-academy.workers.dev/api/*"
+        }
       ]
     },
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        {"url": "https://www.bilibili.com/*"},
-        {"url": "https://search.bilibili.com/*"}
+        {
+          "url": "https://www.bilibili.com/*"
+        },
+        {
+          "url": "https://search.bilibili.com/*"
+        }
       ]
     }
   ]

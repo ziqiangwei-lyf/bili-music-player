@@ -1,0 +1,136 @@
+//! Local transport equivalent of Listen1's extension media request-header rules.
+//! Forward response bodies as a stream, including Range/206; never buffer a track.
+use std::{collections::HashMap, io::{Read, Write}, net::{TcpListener, TcpStream}, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}}, time::Duration};
+use reqwest::{blocking::Client, Url};
+
+#[derive(Clone)]
+pub struct AudioTransport {
+    port: u16,
+    targets: Arc<Mutex<HashMap<String, String>>>,
+}
+fn valid_audio(value: &str) -> bool {
+    let Ok(url) = Url::parse(value) else { return false };
+    url.scheme() == "https" && url.username().is_empty() && url.password().is_none() && url.port().is_none() &&
+        url.host_str().is_some_and(|host| ["bilivideo.com", "bilivideo.cn", "akamaized.net"].iter().any(|suffix| host.ends_with(&format!(".{suffix}"))))
+}
+impl AudioTransport {
+    pub fn start() -> Result<Self, Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let targets = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+        let client = Client::builder().connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() < 3 && valid_audio(attempt.url().as_str()) { attempt.follow() } else { attempt.stop() }
+            })).build()?;
+        let shared = targets.clone();
+        let active = Arc::new(AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if active.fetch_add(1, Ordering::SeqCst) >= 8 { active.fetch_sub(1, Ordering::SeqCst); continue }
+                let client = client.clone(); let targets = shared.clone(); let count = active.clone();
+                std::thread::spawn(move || {
+                    let _ = serve(stream, &client, &targets);
+                    count.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        Ok(Self { port, targets })
+    }
+}
+#[tauri::command]
+pub fn listen1_stream(url: String, token: String, state: tauri::State<'_, AudioTransport>) -> Result<String, String> {
+    let url = url.replacen("http://", "https://", 1);
+    if !valid_audio(&url) || token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid audio URL or session".into());
+    }
+    let mut targets = state.targets.lock().map_err(|_| "Audio transport unavailable")?;
+    targets.insert(token.clone(), url);
+    Ok(format!("http://127.0.0.1:{}/media/{}", state.port, token))
+}
+fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String, String>>) -> Result<(), Box<dyn std::error::Error>> {
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(15)))?;
+    let mut input = Vec::new();
+    while !input.ends_with(b"\r\n\r\n") && input.len() < 8192 {
+        let mut byte = [0];
+        if stream.read(&mut byte)? == 0 { return Ok(()) }
+        input.push(byte[0]);
+    }
+    let text = String::from_utf8_lossy(&input);
+    let mut lines = text.split("\r\n");
+    let parts: Vec<_> = lines.next().unwrap_or("").split_whitespace().collect();
+    if parts.len() != 3 || !["GET", "HEAD"].contains(&parts[0]) {
+        stream.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")?; return Ok(())
+    }
+    let token = parts[1].strip_prefix("/media/").unwrap_or("");
+    let url = targets.lock().map_err(|_| "Poisoned transport")?.get(token).cloned();
+    let Some(url) = url else {
+        stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")?; return Ok(())
+    };
+    let mut request = client.request(if parts[0] == "HEAD" { reqwest::Method::HEAD } else { reqwest::Method::GET }, url)
+        .header("Referer", "https://www.bilibili.com/").header("User-Agent", "Mozilla/5.0")
+        .header("Accept-Encoding", "identity");
+    for line in lines {
+        if let Some((key, value)) = line.split_once(':') {
+            if key.eq_ignore_ascii_case("range") || key.eq_ignore_ascii_case("if-range") { request = request.header(key, value.trim()); }
+        }
+    }
+    let mut response = match request.send() {
+        Ok(value) => value,
+        Err(_) => { stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")?; return Ok(()) }
+    };
+    write!(stream, "HTTP/1.1 {} {}\r\nConnection: close\r\n", response.status().as_u16(), response.status().canonical_reason().unwrap_or("Response"))?;
+    for name in ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"] {
+        if let Some(value) = response.headers().get(name) { write!(stream, "{}: {}\r\n", name, value.to_str()?)?; }
+    }
+    stream.write_all(b"\r\n")?;
+    stream.flush()?;
+    if parts[0] == "GET" { std::io::copy(&mut response, &mut stream)?; }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_media_targets() {
+        assert!(valid_audio("https://upos-sz.bilivideo.com/a.m4s"));
+        for url in ["http://upos-sz.bilivideo.com/a", "https://bilivideo.com.evil.test/a", "https://127.0.0.1/a", "https://user@upos-sz.bilivideo.com/a", "https://upos-sz.bilivideo.com:444/a"] { assert!(!valid_audio(url)); }
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+    use std::sync::mpsc;
+    #[test]
+    fn forwards_range_and_first_bytes_before_upstream_finishes() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/audio", upstream.local_addr().unwrap());
+        let (release, gate) = mpsc::channel();
+        let origin = std::thread::spawn(move || {
+            let (mut socket, _) = upstream.accept().unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") { let mut b=[0]; socket.read_exact(&mut b).unwrap(); head.push(b[0]); }
+            let head=String::from_utf8(head).unwrap().to_lowercase();
+            assert!(head.contains("range: bytes=100-"));
+            assert!(head.contains("referer: https://www.bilibili.com/"));
+            socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Length: 100000000\r\nContent-Range: bytes 100-100000099/100000100\r\n\r\nfirst-bytes").unwrap();
+            socket.flush().unwrap();
+            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        let proxy=TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=proxy.local_addr().unwrap();
+        let worker=std::thread::spawn(move || {
+            let (stream,_)=proxy.accept().unwrap();
+            let targets=Mutex::new(HashMap::from([("test-token".to_owned(),url)]));
+            let _=serve(stream,&Client::new(),&targets);
+        });
+        let mut socket=TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        socket.write_all(b"GET /media/test-token HTTP/1.1\r\nHost: localhost\r\nRange: bytes=100-\r\n\r\n").unwrap();
+        let mut response=Vec::new();
+        while !response.ends_with(b"first-bytes") { let mut b=[0]; socket.read_exact(&mut b).unwrap(); response.push(b[0]); }
+        assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 206"));
+        release.send(()).unwrap(); origin.join().unwrap(); worker.join().unwrap();
+    }
+}

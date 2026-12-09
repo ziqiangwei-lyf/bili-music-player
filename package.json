@@ -1,6 +1,6 @@
 {
   "name": "bili-music-player",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,8 +13,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-http": "^2.9.0",
-    "@tauri-apps/plugin-opener": "^2.7.3",
-    "acorn": "^8.19.0"
+    "@tauri-apps/plugin-opener": "^2.7.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.6",

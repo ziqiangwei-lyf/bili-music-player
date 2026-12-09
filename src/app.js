@@ -1,10 +1,10 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { searchVideos, playerPage, videoPage } from './bilibili.js'
-import { lyricIndex, nextTrack, parseLyrics } from './playback.js'
+import { videoPage } from './bilibili.js'
+import { searchMusic, toListen1, player } from './listen1.js'
+import { lyricIndex, parseLyrics } from './playback.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
-const playerOrigin = 'https://player.bilibili.com'
 const native = isTauri()
 const fetchNative = async (...args) => (await import('@tauri-apps/plugin-http')).fetch(...args)
 const storageKey = 'bili-music-library-v1'
@@ -20,11 +20,11 @@ let selectedPlaylist = null
 let targetTrack = null
 let results = []
 let page = 0, pages = 0, query = '', request = null
-let queue = [], index = -1, previousTracks = [], generation = 0
-let media = null, endHandled = false, bridgeTimer, activeLyric = -1, seeking = false
-const modes = ['order', 'shuffle', 'loop', 'single']
+let queue = [], index = -1
+let media = null, activeLyric = -1, seeking = false
+const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
-let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'order'
+let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
 let chosenVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 const current = () => queue[index]
 const icons = {
@@ -99,7 +99,7 @@ function renderCollection() {
     const name = button(`播放：${track.title}`, () => {
       queue = [...tracks]
       index = -1
-      previousTracks = []
+      player.setNewPlaylist(tracks.map(toListen1))
       startTrack(position)
     })
     name.className = 'track-title'
@@ -132,10 +132,9 @@ async function runSearch(value, nextPage = 1) {
   chooseTab('discover')
   $('keyword').value = query
   $('collection-status').textContent = '正在搜索 B 站…'
-  const fetcher = native ? fetchNative : (url, options) => fetch('/__bili' + url.pathname + url.search, options)
+  const timeout = setTimeout(() => controller.abort(), 15000)
   try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
-    const found = await searchVideos(query, nextPage, { fetcher, signal })
+    const found = await searchMusic(query, nextPage, { signal: controller.signal })
     if (request !== controller) return
     page = nextPage
     pages = found.pages
@@ -144,15 +143,17 @@ async function runSearch(value, nextPage = 1) {
   } catch (error) {
     if (request === controller) $('collection-status').textContent = `搜索失败：${error.message}`
   } finally {
+    clearTimeout(timeout)
     if (request === controller) { request = null; renderCollection() }
   }
 }
 
-const frame = $('player')
 function command(kind, value) {
-  const track = current()
-  if (!track) return
-  frame.contentWindow?.postMessage({ source: 'bili-music-player', kind, bvid: track.bvid, generation, value }, playerOrigin)
+  if (!current()) return
+  if (kind === 'play') player.play()
+  if (kind === 'pause') player.pause()
+  if (kind === 'seek') player.seekTime(value)
+  if (kind === 'volume') player.volume = value
 }
 function formatTime(seconds) {
   const secs = Math.floor(seconds || 0)
@@ -199,59 +200,49 @@ function updateLyrics(seconds) {
   }
   activeLyric = next
 }
-function startTrack(nextIndex, remember = true) {
+function startTrack(nextIndex) {
   if (!queue[nextIndex]) return
-  if (remember && index !== nextIndex && queue[index]) previousTracks.push(index)
   index = nextIndex
-  generation++
   media = null
-  endHandled = false
   const track = current()
-  const initialGeneration = generation
   $('now-playing').classList.add('has-track')
-  $('player-empty').hidden = true
-  frame.hidden = false
-  frame.src = playerPage(track.bvid, true)
+  $('player-empty').textContent = track.title
   $('source-link').href = videoPage(track.bvid)
   $('source-link').hidden = false
   $('lyric-pick').disabled = false
-  $('player-status').textContent = '正在加载 B 站播放器…'
+  $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
   renderLyrics()
-  clearTimeout(bridgeTimer)
-  bridgeTimer = setTimeout(() => {
-    if (generation === initialGeneration && !media?.ready) $('player-status').textContent = '如未开始，请点击内嵌播放器。'
-  }, 7500)
-  if (matchMedia('(max-width: 800px)').matches) $('now-playing').scrollIntoView({ block: 'start' })
+  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
+  player.play(nextIndex)
 }
-function advance(naturalEnd) {
-  const next = nextTrack(queue, index, mode, naturalEnd)
-  if (next >= 0) startTrack(next)
-  else $('player-status').textContent = '队列已播完。'
-}
-frame.addEventListener('load', () => command('hello'))
-window.addEventListener('message', event => {
-  const state = event.data
-  if (event.origin !== playerOrigin || event.source !== frame.contentWindow || state?.source !== 'bili-music-media' ||
-      state.generation !== generation || state.bvid !== current()?.bvid) return
-  if (state.kind === 'error') { $('player-status').textContent = '请点击内嵌播放器继续。'; return }
-  if (state.kind !== 'state') return
-  const firstReady = !media?.ready && state.ready
-  const firstPlay = (media?.paused ?? true) && !state.paused && !state.ended
-  media = state
-  if (firstReady) command('volume', chosenVolume)
-  if (state.mediaError) $('player-status').textContent = '此视频暂时无法在播放器中播放。'
-  else if (state.ready && !state.ended) $('player-status').textContent = state.paused ? '点击播放继续。' : ''
-  if (firstPlay) {
+window.addEventListener('listen1-error', event => { $('player-status').textContent = `播放失败：${event.detail}` })
+window.addEventListener('listen1-player', event => {
+  const { type, data } = event.detail
+  if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
+    const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
+    if (found >= 0) index = found
+    media = null
+    $('player-empty').textContent = current()?.title || ''
+    $('source-link').href = videoPage(current()?.bvid || '')
+    renderLyrics()
+    renderTransport()
+  }
+  if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
+    $('player-status').textContent = '此曲暂时无法播放，请重试或打开原视频。'
+  }
+  if (type !== 'BG_PLAYER:PLAY_STATE' && type !== 'BG_PLAYER:FRAME_UPDATE') return
+  const howl = player.currentHowl
+  media = { ready: howl?.state() === 'loaded', paused: !player.playing, ended: false,
+    currentTime: typeof howl?.seek() === 'number' ? howl.seek() : 0, duration: howl?.duration() || 0 }
+  if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing' && current()) {
+    $('player-status').textContent = ''
     const track = current()
-    if (library.history[0]?.bvid !== track.bvid) {
-      library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
-      changedLibrary(false)
-    }
+    library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
+    changedLibrary(false)
   }
   renderTransport()
-  updateLyrics(state.currentTime)
-  if (state.ended && !endHandled) { endHandled = true; advance(true) }
+  updateLyrics(media.currentTime)
 })
 
 function playlistDialog(track = null) {
@@ -304,15 +295,15 @@ $('playlist-form').onsubmit = event => {
 for (const close of document.querySelectorAll('[data-close]')) close.onclick = () => $(close.dataset.close).close()
 $('previous').innerHTML = icon('previous')
 $('next').innerHTML = icon('next')
-$('previous').onclick = () => startTrack(previousTracks.pop() ?? Math.max(0, index - 1), false)
-$('next').onclick = () => advance(false)
+$('previous').onclick = () => player.skip('prev')
+$('next').onclick = () => player.skip('next')
 $('play').onclick = () => {
-  if (media?.ended) { command('seek', 0); endHandled = false }
   command(media?.paused ? 'play' : 'pause')
 }
 $('mode').onclick = () => {
   mode = modes[(modes.indexOf(mode) + 1) % modes.length]
   localStorage.setItem('bili-music-mode', mode)
+  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   renderTransport()
 }
 $('seek').oninput = () => { seeking = true; $('elapsed').textContent = formatTime(Number($('seek').value)) }
@@ -399,9 +390,11 @@ async function syncLibrary() {
   const method = dirty ? 'PUT' : 'GET'
   const changesAtStart = changeNumber
   setSyncStatus('正在同步…')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 12000)
   try {
     const headers = { Authorization: `Bearer ${activeKey}` }
-    const options = { method, headers, signal: AbortSignal.timeout(12000) }
+    const options = { method, headers, signal: controller.signal }
     if (method === 'PUT') {
       headers['Content-Type'] = 'application/json'
       options.body = JSON.stringify({ revision, library })
@@ -432,6 +425,7 @@ async function syncLibrary() {
   } catch (error) {
     if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。')
   } finally {
+    clearTimeout(timeout)
     syncing = false
     if (key && key !== activeKey) queueSync()
   }

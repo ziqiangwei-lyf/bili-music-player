@@ -19,6 +19,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: rustup update stable
       - run: npm run tauri -- icon src-tauri/app-icon.svg
       - run: npm run tauri -- build --ci --bundles nsis
@@ -38,12 +39,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm test
       - name: Set up the Rust Android target
         run: |
           rustup update stable
           rustup target add aarch64-linux-android
           echo "NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
       - run: npm run tauri -- android init --ci --skip-targets-install
+      - run: node scripts/prepare-android.mjs
       - run: npm run tauri -- icon src-tauri/app-icon.svg
       - run: npm run tauri -- android build --ci --debug --apk --target aarch64
       - uses: actions/upload-artifact@v4
