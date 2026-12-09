@@ -28,6 +28,18 @@ let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorag
 let chosenVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 const current = () => queue[index]
 const icons = {
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
+  playlist: '<path d="M4 6h11M4 11h8M4 16h7m6-5v8m0-8 4-1v7"/><ellipse cx="15" cy="19" rx="2" ry="1.5"/><ellipse cx="19" cy="17" rx="2" ry="1.5"/>',
+  history: '<path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-5v6l4 2"/>',
+  cloud: '<path d="M7 18H6a4 4 0 0 1-.3-8A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1m-5 3V12m-3 3 3-3 3 3"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  music: '<path d="M9 18V6l11-2v12M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',
+  headphones: '<path d="M4 14v-3a8 8 0 0 1 16 0v3M4 12H3v7h4v-7zm16 0h1v7h-4v-7z"/>',
+  wave: '<path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/>',
+  volume: '<path d="m3 9 4 0 5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  'chevron-down': '<path d="m5 9 7 7 7-7"/>',
+  'chevron-left': '<path d="m15 5-7 7 7 7"/>',
+
   play: '<path d="m8 5 12 7-12 7z" fill="currentColor"/>',
   pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
   previous: '<path d="M5 5v14m14-14L8 12l11 7z"/>',
@@ -51,8 +63,15 @@ function button(label, onClick, glyph) {
   return item
 }
 const tabs = { discover: '搜索结果', favorites: '我的收藏', playlists: '我的歌单', history: '最近播放' }
-function chooseTab(key) {
+function chooseTab(key, keepSearch = false) {
+  if (key === 'discover' && !keepSearch) {
+    request?.abort(); request = null
+    query = ''; results = []; page = 0; pages = 0
+    $('keyword').value = ''
+    $('collection-status').textContent = '搜一首喜欢的歌，开始今天的音乐。'
+  }
   tab = key
+  $('view-title').textContent = { discover: '发现音乐', favorites: '我喜欢的音乐', playlists: '我的歌单', history: '最近播放' }[key]
   for (const nav of document.querySelectorAll('[data-tab]')) {
     if (nav.dataset.tab === key) nav.setAttribute('aria-current', 'page')
     else nav.removeAttribute('aria-current')
@@ -65,7 +84,11 @@ function visibleTracks() {
   return library.playlists.find(list => list.id === selectedPlaylist)?.tracks ?? []
 }
 function renderCollection() {
-  $('discovery').hidden = tab !== 'discover'
+  const searching = tab === 'discover' && !!query
+  $('discovery').hidden = tab !== 'discover' || searching
+  $('search-back').hidden = !searching
+  document.querySelector('.topbar').classList.toggle('has-search', searching)
+  if (searching) $('view-title').textContent = '搜索音乐'
   $('collection-title').textContent = tabs[tab]
   $('playlist-new').hidden = tab !== 'playlists'
   $('more').hidden = tab !== 'discover' || page >= pages
@@ -87,13 +110,15 @@ function renderCollection() {
     }
   }
   const tracks = visibleTracks()
+  $('collection-empty').hidden = tracks.length > 0 || !!request || tab === 'discover'
+  $('list-heading').hidden = tracks.length === 0
   if (tab !== 'discover') $('collection-status').textContent = tracks.length ? `${tracks.length} 首` :
     tab === 'playlists' ? '选择歌单查看曲目，或新建一个歌单。' : '这里还没有曲目。'
   $('tracks').replaceChildren(...tracks.map((track, position) => {
     const item = node('li', 'track')
     const art = track.cover ? node('img') : node('span', 'art-placeholder')
     if (track.cover) {
-      art.alt = ''; art.loading = 'lazy'; art.src = track.cover
+      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = track.cover
       art.onerror = () => art.replaceWith(node('span', 'art-placeholder'))
     }
     const name = button(`播放：${track.title}`, () => {
@@ -103,6 +128,7 @@ function renderCollection() {
       startTrack(position)
     })
     name.className = 'track-title'
+    if (track.bvid === current()?.bvid) item.classList.add('is-current')
     name.setAttribute('aria-label', `播放 ${track.title}`)
     name.replaceChildren(node('strong', '', track.title), node('small', '', track.artist))
     const liked = library.favorites.some(item => item.bvid === track.bvid)
@@ -129,7 +155,7 @@ async function runSearch(value, nextPage = 1) {
   request = controller
   query = value.trim()
   if (nextPage === 1) { results = []; page = 0; pages = 0 }
-  chooseTab('discover')
+  chooseTab('discover', true)
   $('keyword').value = query
   $('collection-status').textContent = '正在搜索 B 站…'
   const timeout = setTimeout(() => controller.abort(), 15000)
@@ -162,8 +188,8 @@ function formatTime(seconds) {
 function renderTransport() {
   const active = current()
   const ready = !!media?.ready
-  $('current-title').textContent = active?.title ?? '声轨'
-  $('current-artist').textContent = active?.artist ?? '选一首歌开始播放'
+  $('current-title').textContent = active?.title ?? '还没有播放音乐'
+  $('current-artist').textContent = active?.artist ?? '从一首喜欢的歌开始'
   $('previous').disabled = !active
   $('next').disabled = !active
   $('play').disabled = !ready
@@ -200,13 +226,61 @@ function updateLyrics(seconds) {
   }
   activeLyric = next
 }
+let coverBvid
+function renderNowTrack(track) {
+  if (!track) return
+  $('now-track-title').textContent = track.title
+  $('now-track-artist').textContent = track.artist
+  if (coverBvid === track.bvid) return
+  coverBvid = track.bvid
+  for (const id of ['now-cover', 'dock-cover']) {
+    const image = $(id)
+    image.referrerPolicy = 'no-referrer'
+    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    image.src = track.cover || '/cover-placeholder.svg'
+  }
+  $('now-cover').alt = track.title + ' 封面'
+}
+const mobileLayout = matchMedia('(max-width: 760px)')
+function setNowOpen(open, updateHistory = true) {
+  document.body.classList.toggle('show-now-playing', open)
+  $('main-content').inert = open
+  document.querySelector('.rail').inert = open
+  if (open) {
+    if (updateHistory && !history.state?.musicPlayer) history.pushState({ musicPlayer: true }, '')
+    $('now-close').focus()
+  } else {
+    if (updateHistory && history.state?.musicPlayer) history.back()
+    $('now-jump').focus()
+  }
+}
+$('now-close').onclick = () => setNowOpen(false)
+function showLyrics(show) {
+  document.body.classList.toggle('show-lyrics', show)
+  $('cover-tab').setAttribute('aria-selected', String(!show))
+  $('lyrics-tab').setAttribute('aria-selected', String(show))
+}
+$('cover-tab').onclick = () => showLyrics(false)
+$('lyrics-tab').onclick = () => showLyrics(true)
+for (const id of ['cover-tab', 'lyrics-tab']) $(id).onkeydown = event => {
+  if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    const next = id === 'cover-tab' ? 'lyrics-tab' : 'cover-tab'
+    $(next).click(); $(next).focus()
+  }
+}
+window.addEventListener('popstate', () => setNowOpen(!!history.state?.musicPlayer, false))
+mobileLayout.addEventListener('change', event => { if (!event.matches) setNowOpen(false) })
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
+})
 function startTrack(nextIndex) {
   if (!queue[nextIndex]) return
   index = nextIndex
   media = null
   const track = current()
   $('now-playing').classList.add('has-track')
-  $('player-empty').textContent = track.title
+  renderNowTrack(track)
   $('source-link').href = videoPage(track.bvid)
   $('source-link').hidden = false
   $('lyric-pick').disabled = false
@@ -222,8 +296,9 @@ window.addEventListener('listen1-player', event => {
   if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
     const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
     if (found >= 0) index = found
+    document.querySelectorAll('.track').forEach((row, position) => row.classList.toggle('is-current', visibleTracks()[position]?.bvid === current()?.bvid))
     media = null
-    $('player-empty').textContent = current()?.title || ''
+    renderNowTrack(current())
     $('source-link').href = videoPage(current()?.bvid || '')
     renderLyrics()
     renderTransport()
@@ -267,8 +342,12 @@ function changedLibrary(render = true) {
   queueSync()
 }
 
+$('search-back').onclick = () => chooseTab('discover')
 $('search-form').onsubmit = event => { event.preventDefault(); void runSearch($('keyword').value) }
-$('suggestions').onclick = event => { if (event.target.dataset.query) void runSearch(event.target.dataset.query) }
+$('discovery').onclick = event => {
+  const target = event.target.closest('[data-query]')
+  if (target) void runSearch(target.dataset.query)
+}
 $('more').onclick = () => runSearch(query, page + 1)
 for (const tabButton of document.querySelectorAll('[data-tab]')) tabButton.onclick = () => chooseTab(tabButton.dataset.tab)
 $('playlist-new').onclick = () => playlistDialog()
@@ -315,8 +394,10 @@ $('volume').oninput = () => {
   command('volume', chosenVolume)
 }
 $('now-jump').onclick = () => {
-  if (current()) $('now-playing').scrollIntoView({ block: 'start' })
-  else { chooseTab('discover'); $('keyword').focus() }
+  if (current()) {
+    if (mobileLayout.matches) setNowOpen(true)
+    else $('now-playing').scrollIntoView({ block: 'start', behavior: 'smooth' })
+  } else { chooseTab('discover'); $('keyword').focus() }
 }
 $('queue-open').onclick = () => {
   $('queue-list').replaceChildren(...queue.map((track, position) => {
@@ -367,7 +448,7 @@ function setConflict(snapshot) {
 }
 function setSyncStatus(message) {
   $('sync-status').textContent = message
-  $('sync-open').textContent = conflict ? '处理同步冲突' : '双端同步'
+  $('sync-open').querySelector('span:last-child').textContent = conflict ? '处理同步冲突' : '双端同步'
 }
 function queueSync() {
   if (!key || conflict) return
@@ -472,6 +553,7 @@ $('sync-local').onclick = () => {
 window.addEventListener('online', () => void syncLibrary())
 window.addEventListener('focus', () => void syncLibrary())
 setInterval(() => { if (!document.hidden) void syncLibrary() }, 30000)
+for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon)
 renderCollection()
 renderTransport()
 void syncLibrary()

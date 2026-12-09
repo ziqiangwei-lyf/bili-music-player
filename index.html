@@ -3,85 +3,69 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#141924">
-  <title>声轨 · Bili Music</title>
+  <meta name="theme-color" content="#ffffff">
+  <title>声轨 · 发现喜欢的音乐</title>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳到音乐内容</a>
   <div class="layout">
     <aside class="rail">
       <div class="brand"><span class="brand-mark" aria-hidden="true">声</span><div><strong>声轨</strong><small>BILI MUSIC</small></div></div>
+      <p class="nav-label">音乐</p>
       <nav aria-label="曲库">
-        <button data-tab="discover" aria-current="page">发现音乐</button>
-        <button data-tab="favorites">我的收藏</button>
-        <button data-tab="playlists">歌单</button>
-        <button data-tab="history">最近播放</button>
+        <button data-tab="discover" aria-current="page"><span data-icon="compass"></span><span>发现</span></button>
+        <button data-tab="favorites"><span data-icon="heart"></span><span>喜欢</span></button>
+        <button data-tab="playlists"><span data-icon="playlist"></span><span>歌单</span></button>
+        <button data-tab="history"><span data-icon="history"></span><span>最近</span></button>
       </nav>
-      <button id="sync-open" class="sync-open">双端同步</button>
+      <div class="rail-bottom"><p>让喜欢的声音<br>多陪你一会儿。</p><button id="sync-open" class="sync-open" aria-label="双端同步" title="双端同步"><span data-icon="cloud"></span><span>双端同步</span></button></div>
     </aside>
-    <main>
-      <section id="discovery">
+    <main id="main-content">
+      <header class="topbar">
+        <button id="search-back" class="icon" aria-label="返回发现音乐" hidden><span data-icon="chevron-left"></span></button>
+        <h1 id="view-title">发现音乐</h1>
+        <form id="search-form" class="search" role="search">
+          <span data-icon="search" aria-hidden="true"></span>
+          <input id="keyword" aria-label="搜索 B 站音乐" type="search" maxlength="100" placeholder="搜索歌曲、歌手" required>
+          <button type="submit">搜索</button>
+        </form>
+        <span class="source-badge">Bilibili 音源</span>
+      </header>
+      <section id="discovery" aria-label="发现音乐">
         <div class="hero">
-          <div class="hero-copy">
-            <h1>今天听什么？</h1>
-            <p>在 B 站找喜欢的翻唱、现场和动画原声。</p>
-            <form id="search-form" class="search">
-              <input id="keyword" aria-label="搜索 B 站音乐" type="search" maxlength="100" placeholder="歌名、歌手或动画名" required>
-              <button type="submit">搜歌</button>
-            </form>
-          </div>
+          <div class="hero-copy"><span class="hero-eyebrow">留一点时间给音乐</span><h2>今天，也有<br>想循环的声音。</h2><p>翻唱、现场、动画原声，在这里找到。</p><button data-query="治愈 音乐 现场" class="hero-play"><span data-icon="play"></span>去听听</button></div>
         </div>
+        <div class="discovery-heading"><h2>从喜欢的开始</h2><span>试试这些关键词</span></div>
         <div id="suggestions" class="suggestions" aria-label="快速搜索">
-          <button data-query="初音未来 千本樱">千本樱</button>
-          <button data-query="YOASOBI 群青">YOASOBI</button>
-          <button data-query="动画 OP 现场">动画 OP</button>
+          <button data-query="华语 流行 歌曲"><span class="mood-art mood-chinese" aria-hidden="true"><span data-icon="music"></span></span><strong>华语流行</strong><small>熟悉的旋律，刚好的陪伴</small></button>
+          <button data-query="初音未来 YOASOBI"><span class="mood-art mood-japanese" aria-hidden="true"><span data-icon="headphones"></span></span><strong>日系旋律</strong><small>把心情调到喜欢的频道</small></button>
+          <button data-query="音乐 Live 现场"><span class="mood-art mood-live" aria-hidden="true"><span data-icon="wave"></span></span><strong>现场时刻</strong><small>耳机里，也能在现场</small></button>
         </div>
       </section>
       <section class="collection" aria-labelledby="collection-title">
-        <div class="section-heading">
-          <div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">输入关键词，或试试上面的搜索。</p></div>
-          <button id="playlist-new" hidden>新建歌单</button>
-        </div>
+        <div class="section-heading"><div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">搜一首喜欢的歌，开始今天的音乐。</p></div><button id="playlist-new" class="outline" hidden>＋ 新建歌单</button></div>
         <ul id="playlist-list" class="playlist-list" hidden></ul>
+        <div class="list-heading" id="list-heading" hidden><span>歌曲</span><span>收藏 / 歌单</span></div>
         <ul id="tracks" class="track-list"></ul>
-        <button id="more" hidden>下一页</button>
+        <div id="collection-empty" class="collection-empty"><span data-icon="headphones"></span><p>下一首喜欢的歌，正在等你发现</p></div>
+        <button id="more" class="outline load-more" hidden>加载更多</button>
       </section>
     </main>
     <aside id="now-playing" class="now" aria-labelledby="now-title">
-      <div class="panel-heading">
-        <h2 id="now-title">正在播放</h2>
-        <button id="queue-open" aria-label="查看播放队列">队列</button>
-      </div>
-      <div id="player-wrap" class="player-wrap">
-        <div id="player-empty" class="player-empty">选一首歌开始播放</div>
-      </div>
-      <p id="player-status" class="muted" role="status"></p>
-      <a id="source-link" href="https://www.bilibili.com/" target="_blank" rel="noopener noreferrer" hidden>在 B 站打开原视频</a>
-      <section class="lyrics" aria-labelledby="lyrics-title">
-        <div class="panel-heading">
-          <h3 id="lyrics-title">歌词</h3>
-          <button id="lyric-pick" disabled>导入 LRC</button>
-          <input id="lyric-input" type="file" accept=".lrc,text/plain" hidden>
-        </div>
-        <div id="lyrics" tabindex="0"><p class="muted">暂无歌词</p></div>
-      </section>
+      <div class="panel-heading now-heading"><button id="now-close" class="icon mobile-only" aria-label="收起播放页"><span data-icon="chevron-down"></span></button><h2 id="now-title">正在播放</h2><span class="now-source">BILIBILI</span></div>
+      <div class="now-tabs mobile-only" role="tablist" aria-label="播放页视图"><button id="cover-tab" role="tab" aria-selected="true">歌曲</button><button id="lyrics-tab" role="tab" aria-selected="false">歌词</button></div>
+      <div class="cover-pane"><div class="album-art"><img id="now-cover" src="/cover-placeholder.svg" alt="声轨音乐封面"></div><h3 id="now-track-title">音乐，让片刻有了回响</h3><p id="now-track-artist">选一首喜欢的歌，戴上耳机</p></div>
+      <p id="player-status" class="player-status" role="status"></p>
+      <a id="source-link" href="https://www.bilibili.com/" target="_blank" rel="noopener noreferrer" hidden>在 B 站查看来源 <span aria-hidden="true">↗</span></a>
+      <section class="lyrics" aria-labelledby="lyrics-title"><div class="panel-heading"><h3 id="lyrics-title">歌词</h3><button id="lyric-pick" class="text-button" disabled>导入 LRC</button><input id="lyric-input" type="file" accept=".lrc,text/plain" hidden></div><div id="lyrics" tabindex="0"><p class="muted">还没有歌词，导入 LRC 后跟着听。</p></div></section>
     </aside>
   </div>
   <footer class="dock" aria-label="播放控制">
-    <button id="now-jump" class="current"><strong id="current-title">声轨</strong><small id="current-artist">选一首歌开始播放</small></button>
-    <div class="transport">
-      <button id="previous" aria-label="上一首" disabled></button>
-      <button id="play" class="play" aria-label="播放" disabled></button>
-      <button id="next" aria-label="下一首" disabled></button>
-      <button id="mode" aria-label="播放模式：顺序播放" title="切换播放模式"></button>
-    </div>
-    <div class="progress">
-      <span id="elapsed">0:00</span>
-      <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
-      <span id="duration">0:00</span>
-    </div>
-    <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" disabled>
+    <button id="now-jump" class="current" aria-label="打开正在播放"><img id="dock-cover" src="/cover-placeholder.svg" alt=""><span class="current-copy"><strong id="current-title">还没有播放音乐</strong><small id="current-artist">从一首喜欢的歌开始</small></span></button>
+    <div class="playback-center"><div class="transport"><button id="previous" class="icon" aria-label="上一首" disabled></button><button id="play" class="play" aria-label="播放" disabled></button><button id="next" class="icon" aria-label="下一首" disabled></button><button id="mode" class="mode" aria-label="播放模式：列表循环" title="切换播放模式"></button></div><div class="progress"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled><span id="duration">0:00</span></div></div>
+    <div class="dock-tools"><span class="volume-icon" data-icon="volume" aria-hidden="true"></span><input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" disabled><button id="queue-open" class="icon" aria-label="查看播放队列"><span data-icon="playlist"></span></button></div>
   </footer>
-  <dialog id="playlist-dialog">
+  <dialog id="playlist-dialog" aria-labelledby="playlist-dialog-title">
     <form id="playlist-form">
       <h2 id="playlist-dialog-title">新建歌单</h2>
       <label for="playlist-choice" id="playlist-choice-label" hidden>已有歌单</label>
@@ -92,13 +76,13 @@
       <div class="dialog-actions"><button type="button" data-close="playlist-dialog">取消</button><button class="primary" type="submit">保存</button></div>
     </form>
   </dialog>
-  <dialog id="queue-dialog">
-    <div class="panel-heading"><h2>播放队列</h2><button data-close="queue-dialog">关闭</button></div>
+  <dialog id="queue-dialog" aria-labelledby="queue-title">
+    <div class="panel-heading"><h2 id="queue-title">播放队列</h2><button data-close="queue-dialog">关闭</button></div>
     <ol id="queue-list"></ol>
   </dialog>
-  <dialog id="sync-dialog">
+  <dialog id="sync-dialog" aria-labelledby="sync-title">
     <form id="sync-form">
-      <h2>双端同步</h2>
+      <h2 id="sync-title">双端同步</h2>
       <p class="muted">两台设备输入相同的同步密钥。同步收藏、歌单和最近播放。</p>
       <label for="sync-key">同步密钥</label>
       <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
