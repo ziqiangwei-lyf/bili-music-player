@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 const native = isTauri()
-const apiHeaders = { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/', Cookie: 'buvid3=0' }
+// Match the extension request instead of sending the app's tauri:// Origin.
+const apiHeaders = { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/', Cookie: 'buvid3=0', Origin: '' }
 let activeSignal
 window.listen1Api = async input => {
   const url = new URL(input)
