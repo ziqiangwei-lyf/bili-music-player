@@ -214,7 +214,6 @@ async function startTrack(nextIndex, remember = true) {
   const track = current()
   const initialGeneration = generation
   $('now-playing').classList.add('has-track')
-  $('player-empty').hidden = true
   audioRequest?.abort()
   const controller = new AbortController()
   audioRequest = controller
@@ -234,6 +233,7 @@ async function startTrack(nextIndex, remember = true) {
   try {
     const options = { fetcher: biliFetch, signal: controller.signal }
     const urls = await resolveAudio(track.bvid, options)
+    if (generation !== initialGeneration || controller.signal.aborted) return
     $('player-status').textContent = '正在缓冲音频…'
     const blob = await fetchAudioBlob(urls, options)
     if (generation !== initialGeneration || controller.signal.aborted) return
@@ -420,9 +420,11 @@ async function syncLibrary() {
   const method = dirty ? 'PUT' : 'GET'
   const changesAtStart = changeNumber
   setSyncStatus('正在同步…')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 12000)
   try {
     const headers = { Authorization: `Bearer ${activeKey}` }
-    const options = { method, headers, signal: AbortSignal.timeout(12000) }
+    const options = { method, headers, signal: controller.signal }
     if (method === 'PUT') {
       headers['Content-Type'] = 'application/json'
       options.body = JSON.stringify({ revision, library })
@@ -453,6 +455,7 @@ async function syncLibrary() {
   } catch (error) {
     if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。')
   } finally {
+    clearTimeout(timeout)
     syncing = false
     if (key && key !== activeKey) queueSync()
   }
