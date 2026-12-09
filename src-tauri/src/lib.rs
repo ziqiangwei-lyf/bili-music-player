@@ -10,7 +10,6 @@ pub fn run() {
         .setup(|app| {
             let window = &app.config().app.windows[0];
             tauri::WebviewWindowBuilder::from_config(app, window)?
-                .initialization_script_for_all_frames(include_str!("../../src/player-bridge.js"))
                 .build()?;
             Ok(())
         })

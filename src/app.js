@@ -1,10 +1,14 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { searchVideos, playerPage, videoPage } from './bilibili.js'
+import { videoPage } from './bilibili.js'
+import { searchMusic, resolveAudio, fetchAudioBlob } from './bilibili-audio.js'
 import { lyricIndex, nextTrack, parseLyrics } from './playback.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
-const playerOrigin = 'https://player.bilibili.com'
+const audio = new Audio()
+let audioUrl = null, audioRequest = null
+const biliFetch = (url, options) => native ? fetchNative(url, options) :
+  fetch('/__bili-api?url=' + encodeURIComponent(url), { signal: options?.signal })
 const native = isTauri()
 const fetchNative = async (...args) => (await import('@tauri-apps/plugin-http')).fetch(...args)
 const storageKey = 'bili-music-library-v1'
@@ -21,7 +25,7 @@ let targetTrack = null
 let results = []
 let page = 0, pages = 0, query = '', request = null
 let queue = [], index = -1, previousTracks = [], generation = 0
-let media = null, endHandled = false, bridgeTimer, activeLyric = -1, seeking = false
+let media = null, endHandled = false, activeLyric = -1, seeking = false
 const modes = ['order', 'shuffle', 'loop', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
 let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'order'
@@ -132,10 +136,9 @@ async function runSearch(value, nextPage = 1) {
   chooseTab('discover')
   $('keyword').value = query
   $('collection-status').textContent = '正在搜索 B 站…'
-  const fetcher = native ? fetchNative : (url, options) => fetch('/__bili' + url.pathname + url.search, options)
+  const timeout = setTimeout(() => controller.abort(), 15000)
   try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
-    const found = await searchVideos(query, nextPage, { fetcher, signal })
+    const found = await searchMusic(query, nextPage, { fetcher: biliFetch, signal: controller.signal })
     if (request !== controller) return
     page = nextPage
     pages = found.pages
@@ -144,15 +147,17 @@ async function runSearch(value, nextPage = 1) {
   } catch (error) {
     if (request === controller) $('collection-status').textContent = `搜索失败：${error.message}`
   } finally {
+    clearTimeout(timeout)
     if (request === controller) { request = null; renderCollection() }
   }
 }
 
-const frame = $('player')
 function command(kind, value) {
-  const track = current()
-  if (!track) return
-  frame.contentWindow?.postMessage({ source: 'bili-music-player', kind, bvid: track.bvid, generation, value }, playerOrigin)
+  if (!current()) return
+  if (kind === 'play') audio.play().catch(() => { $('player-status').textContent = '请再次点击播放，或在 B 站打开原视频。' })
+  if (kind === 'pause') audio.pause()
+  if (kind === 'seek' && Number.isFinite(value) && Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(value, audio.duration))
+  if (kind === 'volume') audio.volume = Math.max(0, Math.min(value, 1))
 }
 function formatTime(seconds) {
   const secs = Math.floor(seconds || 0)
@@ -199,7 +204,7 @@ function updateLyrics(seconds) {
   }
   activeLyric = next
 }
-function startTrack(nextIndex, remember = true) {
+async function startTrack(nextIndex, remember = true) {
   if (!queue[nextIndex]) return
   if (remember && index !== nextIndex && queue[index]) previousTracks.push(index)
   index = nextIndex
@@ -210,49 +215,65 @@ function startTrack(nextIndex, remember = true) {
   const initialGeneration = generation
   $('now-playing').classList.add('has-track')
   $('player-empty').hidden = true
-  frame.hidden = false
-  frame.src = playerPage(track.bvid, true)
+  audioRequest?.abort()
+  const controller = new AbortController()
+  audioRequest = controller
+  audio.pause()
+  audio.removeAttribute('src')
+  audio.load()
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null }
+  $('player-empty').hidden = false
+  $('player-empty').textContent = '正在准备音频…'
   $('source-link').href = videoPage(track.bvid)
   $('source-link').hidden = false
   $('lyric-pick').disabled = false
-  $('player-status').textContent = '正在加载 B 站播放器…'
+  $('player-status').textContent = '正在获取 B 站音轨…'
   renderTransport()
   renderLyrics()
-  clearTimeout(bridgeTimer)
-  bridgeTimer = setTimeout(() => {
-    if (generation === initialGeneration && !media?.ready) $('player-status').textContent = '如未开始，请点击内嵌播放器。'
-  }, 7500)
-  if (matchMedia('(max-width: 800px)').matches) $('now-playing').scrollIntoView({ block: 'start' })
+  const timeout = setTimeout(() => controller.abort(), 45000)
+  try {
+    const options = { fetcher: biliFetch, signal: controller.signal }
+    const urls = await resolveAudio(track.bvid, options)
+    $('player-status').textContent = '正在缓冲音频…'
+    const blob = await fetchAudioBlob(urls, options)
+    if (generation !== initialGeneration || controller.signal.aborted) return
+    audioUrl = URL.createObjectURL(blob)
+    audio.src = audioUrl
+    audio.volume = chosenVolume
+    $('player-empty').textContent = track.title
+    await audio.play().catch(() => { $('player-status').textContent = '音频已准备好，请点击下方播放。' })
+  } catch (error) {
+    if (generation !== initialGeneration) return
+    $('player-status').textContent = controller.signal.aborted ? '加载超时，请重新点选歌曲重试。' : `播放失败：${error.message}`
+    $('player-empty').textContent = '暂时无法播放，请重试或打开原视频'
+  } finally { clearTimeout(timeout) }
 }
+
 function advance(naturalEnd) {
   const next = nextTrack(queue, index, mode, naturalEnd)
   if (next >= 0) startTrack(next)
   else $('player-status').textContent = '队列已播完。'
 }
-frame.addEventListener('load', () => command('hello'))
-window.addEventListener('message', event => {
-  const state = event.data
-  if (event.origin !== playerOrigin || event.source !== frame.contentWindow || state?.source !== 'bili-music-media' ||
-      state.generation !== generation || state.bvid !== current()?.bvid) return
-  if (state.kind === 'error') { $('player-status').textContent = '请点击内嵌播放器继续。'; return }
-  if (state.kind !== 'state') return
-  const firstReady = !media?.ready && state.ready
-  const firstPlay = (media?.paused ?? true) && !state.paused && !state.ended
-  media = state
-  if (firstReady) command('volume', chosenVolume)
-  if (state.mediaError) $('player-status').textContent = '此视频暂时无法在播放器中播放。'
-  else if (state.ready && !state.ended) $('player-status').textContent = state.paused ? '点击播放继续。' : ''
-  if (firstPlay) {
-    const track = current()
-    if (library.history[0]?.bvid !== track.bvid) {
-      library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
-      changedLibrary(false)
+for (const event of ['loadedmetadata', 'canplay', 'playing', 'pause', 'timeupdate', 'ended', 'volumechange', 'error']) {
+  audio.addEventListener(event, () => {
+    const firstPlay = (media?.paused ?? true) && !audio.paused && !audio.ended
+    media = { ready: audio.readyState >= 1, currentTime: audio.currentTime,
+      duration: Number.isFinite(audio.duration) ? audio.duration : null,
+      paused: audio.paused, ended: audio.ended }
+    if (audio.error) $('player-status').textContent = '音频解码失败，请重试或在 B 站打开原视频。'
+    else if (event === 'playing') $('player-status').textContent = ''
+    if (firstPlay && current()) {
+      const track = current()
+      if (library.history[0]?.bvid !== track.bvid) {
+        library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
+        changedLibrary(false)
+      }
     }
-  }
-  renderTransport()
-  updateLyrics(state.currentTime)
-  if (state.ended && !endHandled) { endHandled = true; advance(true) }
-})
+    renderTransport()
+    updateLyrics(media.currentTime)
+    if (media.ended && !endHandled) { endHandled = true; advance(true) }
+  })
+}
 
 function playlistDialog(track = null) {
   targetTrack = track
