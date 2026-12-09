@@ -27,5 +27,8 @@ export function parseLyrics(text) {
 }
 
 export function lyricIndex(lines, seconds) {
-  return lines.findLastIndex(line => line.at <= seconds)
+  for (let index = lines.length - 1; index >= 0; index--) {
+    if (lines[index].at <= seconds) return index
+  }
+  return -1
 }
