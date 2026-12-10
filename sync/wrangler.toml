@@ -9,3 +9,11 @@ binding = "DB"
 database_name = "bili-music-library"
 database_id = "6ac21590-32b0-468c-be8a-5988f825793c"
 migrations_dir = "migrations"
+
+[[ratelimits]]
+name = "LOGIN_LIMIT"
+namespace_id = "100183"
+
+[ratelimits.simple]
+limit = 12
+period = 60
