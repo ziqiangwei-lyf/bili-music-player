@@ -757,8 +757,12 @@ $('source-link').onclick = async event => {
   try { await openUrl(videoPage(current().bvid)) }
   catch { $('player-status').textContent = '系统无法打开原视频链接。' }
 }
-const syncUrl = 'https://bili-music-sync.plaud-academy.workers.dev/api/library'
-let key = localStorage.getItem('bili-music-sync-key') || ''
+const syncUrl = `${(import.meta.env.VITE_SYNC_URL || 'https://bili-music-sync.plaud-academy.workers.dev').replace(/\/$/, '')}/api/library`
+const accountUrl = syncUrl.replace(/\/api\/library$/, '/api/account')
+let session = localStorage.getItem('bili-music-session') || ''
+let key = session || localStorage.getItem('bili-music-sync-key') || ''
+let syncUser = localStorage.getItem('bili-music-account-user') || ''
+let setupMode = false
 let syncing = false
 let syncTimer
 let changeNumber = 0
@@ -770,7 +774,29 @@ function setConflict(snapshot) {
 }
 function setSyncStatus(message) {
   $('sync-status').textContent = message
-  $('sync-open').querySelector('span:last-child').textContent = conflict ? '处理同步冲突' : '双端同步'
+  $('sync-open').querySelector('span:last-child').textContent = conflict ? '处理同步冲突' : session ? '已登录 · ' + syncUser : '双端同步'
+}
+function renderSyncForm() {
+  const loggedIn = !!session
+  $('sync-login-fields').hidden = loggedIn
+  $('sync-setup-fields').hidden = loggedIn || !setupMode
+  $('sync-submit').hidden = loggedIn
+  $('sync-disconnect').hidden = !key
+  $('sync-intro').textContent = loggedIn
+    ? `已登录 ${syncUser}。收藏、歌单和最近播放会自动同步。`
+    : setupMode ? '首次创建账号后，手机和电脑都可以用它登录。原同步密钥只需填写这一次。'
+      : '登录同一账号，自动同步收藏、歌单和最近播放。'
+  $('sync-submit').textContent = setupMode ? '创建账号并同步' : '登录并同步'
+  $('sync-password').autocomplete = setupMode ? 'new-password' : 'current-password'
+}
+async function accountRequest(path, body, credential) {
+  const response = await (native ? fetchNative : fetch)(accountUrl + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(credential ? { Authorization: `Bearer ${credential}` } : {}) },
+    body: JSON.stringify(body),
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error({ 401: '账号、密码或原同步密钥不正确。', 409: '账号已创建，请直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status] || result.error || '登录失败。')
+  return result
 }
 function queueSync() {
   if (!key || conflict) return
@@ -806,7 +832,16 @@ async function syncLibrary() {
     }
     const response = await doFetch(syncUrl, options)
     if (key !== activeKey) return
-    if (response.status === 401) throw new Error('同步密钥不正确。')
+    if (response.status === 401) {
+      if (session === activeKey) {
+        session = ''; key = ''
+        localStorage.removeItem('bili-music-session')
+        renderSyncForm()
+        setSyncStatus('登录已过期，请重新登录。')
+        throw new Error('登录已过期，请重新登录。')
+      }
+      throw new Error('原同步密钥不正确。')
+    }
     if (!response.ok && response.status !== 409) throw new Error(`同步服务暂不可用（HTTP ${response.status}）。`)
     const snapshot = await response.json()
     if (key !== activeKey) return
@@ -835,30 +870,68 @@ async function syncLibrary() {
     if (key && key !== activeKey) queueSync()
   }
 }
-$('sync-open').onclick = () => {
-  $('sync-key').value = key
+$('sync-open').onclick = async () => {
+  $('sync-user').value = syncUser
+  $('sync-password').value = ''
+  $('sync-key').value = localStorage.getItem('bili-music-sync-key') || ''
   $('sync-dialog').showModal()
+  renderSyncForm()
+  if (session) { setSyncStatus('已连接。'); return }
+  setSyncStatus('正在检查账号状态…')
+  try {
+    const response = await (native ? fetchNative : fetch)(accountUrl + '/status')
+    if (!response.ok) throw new Error()
+    setupMode = !(await response.json()).configured
+    renderSyncForm()
+    setSyncStatus(setupMode ? '请设置账号和至少 12 位密码。' : '输入账号密码即可连接已有曲库。')
+  } catch { setSyncStatus('无法连接同步服务，请检查网络后重试。') }
 }
-$('sync-form').onsubmit = event => {
+$('sync-form').onsubmit = async event => {
   event.preventDefault()
-  const nextKey = $('sync-key').value.trim()
-  if (!/^[a-f0-9]{64}$/i.test(nextKey)) { setSyncStatus('请输入 64 位十六进制同步密钥。'); return }
-  if (key !== nextKey) {
-    key = nextKey
-    revision = 0
-    dirty = Object.values(library).some(items => items.length > 0)
-    persist()
-    localStorage.setItem('bili-music-sync-key', key)
-    setConflict(null)
+  const username = $('sync-user').value.trim(), password = $('sync-password').value
+  if (!username || !password) { setSyncStatus('请输入账号和密码。'); return }
+  const oldKey = $('sync-key').value.trim()
+  if (setupMode && (!/^[a-f0-9]{64}$/i.test(oldKey) || password.length < 12)) {
+    setSyncStatus('首次创建账号需要原同步密钥和至少 12 位密码。'); return
   }
+  $('sync-submit').disabled = true
+  setSyncStatus(setupMode ? '正在创建账号…' : '正在登录…')
+  try {
+    if (setupMode) {
+      await accountRequest('/setup', { username, password }, oldKey)
+      setupMode = false
+    }
+    const result = await accountRequest('/login', { username, password })
+    const hadLegacy = !!key && key === (localStorage.getItem('bili-music-sync-key') || '')
+    session = result.token; key = session; syncUser = result.username
+    localStorage.setItem('bili-music-session', session)
+    localStorage.setItem('bili-music-account-user', syncUser)
+    localStorage.removeItem('bili-music-sync-key')
+    if (!hadLegacy) {
+      revision = 0
+      dirty = Object.values(library).some(items => items.length > 0)
+      persist()
+    }
+    $('sync-password').value = ''; $('sync-key').value = ''
+    setConflict(null)
+    renderSyncForm()
+    setSyncStatus('登录成功，正在同步曲库…')
+  } catch (error) { setSyncStatus(error.message || '登录失败，请检查网络。'); return }
+  finally { $('sync-submit').disabled = false }
   void syncLibrary()
 }
-$('sync-disconnect').onclick = () => {
-  key = ''
+$('sync-disconnect').onclick = async () => {
+  const oldSession = session
+  key = ''; session = ''
+  localStorage.removeItem('bili-music-session')
   localStorage.removeItem('bili-music-sync-key')
-  $('sync-key').value = ''
   setConflict(null)
-  setSyncStatus('已断开同步。本机曲库已保留。')
+  renderSyncForm()
+  setSyncStatus('已退出登录，本机曲库仍保留。')
+  if (oldSession) {
+    try { await (native ? fetchNative : fetch)(accountUrl + '/logout', { method: 'POST', headers: { Authorization: `Bearer ${oldSession}` } }) }
+    catch { /* The local session is already discarded; its server expiry still applies. */ }
+  }
 }
 $('sync-cloud').onclick = () => {
   if (!conflict) return
@@ -876,6 +949,7 @@ $('sync-local').onclick = () => {
 }
 window.addEventListener('online', () => void syncLibrary())
 window.addEventListener('focus', () => void syncLibrary())
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncLibrary() })
 setInterval(() => { if (!document.hidden) void syncLibrary() }, 30000)
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon)
 renderCollection()

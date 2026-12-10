@@ -104,12 +104,20 @@
   <dialog id="sync-dialog" aria-labelledby="sync-title">
     <form id="sync-form">
       <h2 id="sync-title">双端同步</h2>
-      <p class="muted">两台设备输入相同的同步密钥。同步收藏、歌单和最近播放。</p>
-      <label for="sync-key">同步密钥</label>
-      <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
+      <p id="sync-intro" class="muted">登录同一账号，同步收藏、歌单和最近播放。</p>
+      <div id="sync-login-fields" class="sync-fields">
+        <label for="sync-user">账号</label>
+        <input id="sync-user" autocomplete="username" maxlength="40" spellcheck="false">
+        <label for="sync-password">密码</label>
+        <input id="sync-password" type="password" autocomplete="current-password">
+      </div>
+      <div id="sync-setup-fields" class="sync-fields" hidden>
+        <label for="sync-key">原同步密钥（只在首次创建账号时填写）</label>
+        <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
+      </div>
       <p id="sync-status" class="muted" role="status"></p>
       <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
-      <div class="dialog-actions"><button type="button" id="sync-disconnect">断开</button><button type="button" data-close="sync-dialog">关闭</button><button type="submit" class="primary">同步</button></div>
+      <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" data-close="sync-dialog">关闭</button><button id="sync-submit" type="submit" class="primary">登录并同步</button></div>
     </form>
   </dialog>
   <script src="/vendor/listen1/howler.core.min.js"></script>

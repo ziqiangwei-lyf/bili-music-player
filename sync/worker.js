@@ -1,7 +1,11 @@
 const encoder = new TextEncoder()
 const maxBodyBytes = 1024 * 1024
+const passwordIterations = 600000
+const sessionSeconds = 90 * 24 * 60 * 60
 const origins = new Set([
   'http://127.0.0.1:5173',
+  'http://127.0.0.1:5200',
+  'http://localhost:5200',
   'http://tauri.localhost',
   'https://tauri.localhost',
   'tauri://localhost',
@@ -12,6 +16,7 @@ function json(value, status, headers) {
 }
 
 function authorized(request, secret) {
+  if (!/^[0-9a-f]{64}$/i.test(secret ?? '')) return false
   const expected = encoder.encode('Bearer ' + secret)
   const input = request.headers.get('Authorization') ?? ''
   const lengthMatches = input.length === expected.length
@@ -19,6 +24,39 @@ function authorized(request, secret) {
   const sameLength = candidate.length === expected.length
   const sameValue = crypto.subtle.timingSafeEqual(sameLength ? candidate : expected, expected)
   return sameLength && sameValue
+}
+
+const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+const unhex = value => new Uint8Array(value.match(/../g).map(pair => parseInt(pair, 16)))
+async function sha256(value) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))) }
+async function passwordHash(password, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: unhex(salt), iterations }, key, 256
+  ))
+}
+async function accountRequest(request) {
+  if (Number(request.headers.get('Content-Length')) > 4096) return null
+  const body = await readBody(request)
+  if (body === null || encoder.encode(body).length > 4096) return null
+  try { return JSON.parse(body) } catch { return null }
+}
+function bearer(request) {
+  const value = request.headers.get('Authorization') || ''
+  return /^Bearer [a-f0-9]{64}$/i.test(value) ? value.slice(7) : null
+}
+async function sessionAuthorized(request, db) {
+  const token = bearer(request)
+  if (!token) return false
+  const tokenHash = await sha256(token)
+  const row = await db.prepare('SELECT expires_at FROM sessions WHERE token_hash = ? AND account_id = 1')
+    .bind(tokenHash).first()
+  if (!row || row.expires_at <= Math.floor(Date.now() / 1000)) return false
+  if (row.expires_at < Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60) {
+    await db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?')
+      .bind(Math.floor(Date.now() / 1000) + sessionSeconds, tokenHash).run()
+  }
+  return true
 }
 
 const validText = (value, max, allowEmpty = false) =>
@@ -87,7 +125,10 @@ async function readLibrary(db) {
 export default {
   async fetch(request, env) {
     const headers = { 'Cache-Control': 'no-store', Vary: 'Origin', 'X-Content-Type-Options': 'nosniff' }
-    if (new URL(request.url).pathname !== '/api/library') return json({ error: 'Not found' }, 404, headers)
+    const path = new URL(request.url).pathname
+    if (!['/api/library', '/api/account/status', '/api/account/setup', '/api/account/login', '/api/account/logout'].includes(path)) {
+      return json({ error: 'Not found' }, 404, headers)
+    }
 
     const origin = request.headers.get('Origin')
     if (origin && !origins.has(origin)) return json({ error: 'Origin not allowed' }, 403, headers)
@@ -95,18 +136,64 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: {
         ...headers,
-        'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+        'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Authorization, Content-Type',
         'Access-Control-Max-Age': '600',
       } })
     }
-    if (!['GET', 'PUT'].includes(request.method)) {
-      return json({ error: 'Method not allowed' }, 405, { ...headers, Allow: 'GET, PUT, OPTIONS' })
+    const allowed = path === '/api/library' ? ['GET', 'PUT'] : path === '/api/account/status' ? ['GET'] : ['POST']
+    if (!allowed.includes(request.method)) {
+      return json({ error: 'Method not allowed' }, 405, { ...headers, Allow: allowed.join(', ') })
     }
-    if (!/^[0-9a-f]{64}$/i.test(env.SYNC_KEY ?? '')) {
-      return json({ error: 'Sync service not configured' }, 503, headers)
+    if (path === '/api/account/status') {
+      try { return json({ configured: !!(await env.DB.prepare('SELECT id FROM account WHERE id = 1').first()) }, 200, headers) }
+      catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
-    if (!authorized(request, env.SYNC_KEY)) {
+    if (path === '/api/account/login') {
+      try {
+        const actor = await sha256(request.headers.get('CF-Connecting-IP') || 'local')
+        if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: `login:${actor}` })).success) {
+          return json({ error: 'Too many login attempts' }, 429, headers)
+        }
+        const body = await accountRequest(request)
+        if (typeof body?.username !== 'string' || typeof body?.password !== 'string') {
+          return json({ error: 'Invalid credentials' }, 400, headers)
+        }
+        const row = await env.DB.prepare('SELECT username, password_salt, password_hash, password_iterations FROM account WHERE id = 1').first()
+        const salt = row?.password_salt || '0'.repeat(32)
+        const expected = row?.password_hash || '0'.repeat(64)
+        const actual = await passwordHash(body.password, salt, row?.password_iterations || passwordIterations)
+        if (!row || body.username !== row.username || !crypto.subtle.timingSafeEqual(actual, unhex(expected))) {
+          return json({ error: 'Invalid credentials' }, 401, headers)
+        }
+        const token = hex(crypto.getRandomValues(new Uint8Array(32)))
+        const expiresAt = Math.floor(Date.now() / 1000) + sessionSeconds
+        await env.DB.prepare('INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, 1, ?)')
+          .bind(await sha256(token), expiresAt).run()
+        return json({ token, username: row.username, expiresAt }, 200, headers)
+      } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
+    }
+    if (path === '/api/account/setup') {
+      if (!authorized(request, env.SYNC_KEY)) return json({ error: 'Invalid setup key' }, 401, headers)
+      try {
+        const body = await accountRequest(request)
+        if (!/^[A-Za-z0-9_.-]{3,40}$/.test(body?.username ?? '') ||
+            typeof body?.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+          return json({ error: 'Invalid username or password' }, 400, headers)
+        }
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
+        const hash = hex(await passwordHash(body.password, salt, passwordIterations))
+        const result = await env.DB.prepare('INSERT OR IGNORE INTO account (id, username, password_salt, password_hash, password_iterations, created_at) VALUES (1, ?, ?, ?, ?, ?)')
+          .bind(body.username, salt, hash, passwordIterations, Math.floor(Date.now() / 1000)).run()
+        return result.meta.changes ? json({ created: true }, 201, headers) : json({ error: 'Account already configured' }, 409, headers)
+      } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
+    }
+    if (path === '/api/account/logout') {
+      const token = bearer(request)
+      if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run()
+      return json({ loggedOut: true }, 200, headers)
+    }
+    if (!authorized(request, env.SYNC_KEY) && !await sessionAuthorized(request, env.DB)) {
       return json({ error: 'Unauthorized' }, 401, { ...headers, 'WWW-Authenticate': 'Bearer' })
     }
     if (request.method === 'PUT') {

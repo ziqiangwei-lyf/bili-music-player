@@ -51,4 +51,36 @@ assert.deepEqual(await (await get()).json(), {
   library: { favorites: [], playlists: [], history: [] },
 })
 
-console.log('Local sync passed: auth, CORS, validation, concurrent CAS, read-back and deletion.')
+const accountEndpoint = endpoint.replace('/api/library', '/api/account')
+const post = (path, body, token) => fetch(accountEndpoint + path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+  body: JSON.stringify(body),
+})
+assert.deepEqual(await (await fetch(accountEndpoint + '/status')).json(), { configured: false })
+const credentials = { username: 'music-owner', password: 'unique-test-password-123' }
+assert.equal((await post('/setup', credentials, 'a'.repeat(64))).status, 401)
+assert.equal((await post('/setup', credentials, key)).status, 201)
+assert.equal((await post('/setup', credentials, key)).status, 409)
+assert.deepEqual(await (await fetch(accountEndpoint + '/status')).json(), { configured: true })
+assert.equal((await post('/login', { ...credentials, password: 'incorrect' })).status, 401)
+const firstLogin = await post('/login', credentials)
+assert.equal(firstLogin.status, 200)
+const firstToken = (await firstLogin.json()).token
+assert.match(firstToken, /^[a-f0-9]{64}$/)
+const secondToken = (await (await post('/login', credentials)).json()).token
+assert.notEqual(firstToken, secondToken)
+const firstHeaders = { Authorization: 'Bearer ' + firstToken, 'Content-Type': 'application/json' }
+const secondHeaders = { Authorization: 'Bearer ' + secondToken, 'Content-Type': 'application/json' }
+assert.equal((await fetch(endpoint, { headers: firstHeaders })).status, 200)
+assert.equal((await fetch(endpoint, { method: 'PUT', headers: firstHeaders, body: JSON.stringify({ revision: 2, library: content }) })).status, 200)
+const secondRead = await (await fetch(endpoint, { headers: secondHeaders })).json()
+assert.equal(secondRead.revision, 3)
+assert.deepEqual(secondRead.library, content)
+assert.equal((await fetch(endpoint, { method: 'PUT', headers: secondHeaders, body: JSON.stringify({ revision: 2, library: content }) })).status, 409)
+assert.equal((await post('/logout', {}, firstToken)).status, 200)
+assert.equal((await fetch(endpoint, { headers: firstHeaders })).status, 401)
+assert.equal((await fetch(endpoint, { headers: secondHeaders })).status, 200)
+assert.equal((await get()).status, 200, 'legacy clients keep working during the transition')
+
+console.log('Local sync passed: legacy auth, account setup, two devices, conflicts, logout and migration-safe read-back.')
