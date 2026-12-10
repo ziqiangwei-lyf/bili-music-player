@@ -127,7 +127,7 @@ export default {
   async fetch(request, env) {
     const headers = { 'Cache-Control': 'no-store', Vary: 'Origin', 'X-Content-Type-Options': 'nosniff' }
     const path = new URL(request.url).pathname
-    if (!['/api/library', '/api/account/status', '/api/account/setup', '/api/account/login', '/api/account/logout'].includes(path)) {
+    if (!['/api/library', '/api/account/status', '/api/account/setup', '/api/account/login', '/api/account/logout', '/api/account/password'].includes(path)) {
       return json({ error: 'Not found' }, 404, headers)
     }
 
@@ -198,6 +198,20 @@ export default {
       const token = bearer(request)
       if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run()
       return json({ loggedOut: true }, 200, headers)
+    }
+    if (path === '/api/account/password') {
+      if (!await sessionAuthorized(request, env.DB)) return json({ error: 'Unauthorized' }, 401, headers)
+      const body = await accountRequest(request)
+      if (typeof body?.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+        return json({ error: 'Password must be 12–128 characters' }, 400, headers)
+      }
+      try {
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
+        const hash = hex(await passwordHash(body.password, salt, passwordIterations))
+        await env.DB.prepare('UPDATE account SET password_salt = ?, password_hash = ?, password_iterations = ? WHERE id = 1')
+          .bind(salt, hash, passwordIterations).run()
+        return json({ changed: true }, 200, headers)
+      } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
     if (!authorized(request, env.SYNC_KEY) && !await sessionAuthorized(request, env.DB)) {
       return json({ error: 'Unauthorized' }, 401, { ...headers, 'WWW-Authenticate': 'Bearer' })

@@ -11,6 +11,7 @@
 - `GET /api/account/status` 返回是否已创建个人账号。
 - `POST /api/account/setup` 需原同步密钥或独立的 `ACCOUNT_SETUP_KEY`，提交账号与至少 12 位密码，只允许创建一次。独立授权码适用于旧设备未保存同步密钥的情况；账号创建后即使授权码仍存在，也无法再次创建账号。
 - `POST /api/account/login` 返回设备会话；`POST /api/account/logout` 仅撤销当前设备会话。登录入口按来源限速。
+- `POST /api/account/password` 只接受有效设备会话，可设置 12–128 位新密码；原密码无法从服务端读取。改密码不会删除曲库或结束现有设备会话。
 
 ## 本地验证
 
