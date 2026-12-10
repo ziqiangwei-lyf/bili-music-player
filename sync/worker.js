@@ -181,7 +181,7 @@ export default {
       try {
         const body = await accountRequest(request)
         if (!/^[A-Za-z0-9_.-]{3,40}$/.test(body?.username ?? '') ||
-            typeof body?.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+            typeof body?.password !== 'string' || body.password.length < 6 || body.password.length > 128) {
           return json({ error: 'Invalid username or password' }, 400, headers)
         }
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
@@ -202,8 +202,8 @@ export default {
     if (path === '/api/account/password') {
       if (!await sessionAuthorized(request, env.DB)) return json({ error: 'Unauthorized' }, 401, headers)
       const body = await accountRequest(request)
-      if (typeof body?.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
-        return json({ error: 'Password must be 12–128 characters' }, 400, headers)
+      if (typeof body?.password !== 'string' || body.password.length < 6 || body.password.length > 128) {
+        return json({ error: 'Password must be 6–128 characters' }, 400, headers)
       }
       try {
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)))

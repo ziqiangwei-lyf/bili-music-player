@@ -60,7 +60,7 @@ const post = (path, body, token) => fetch(accountEndpoint + path, {
   body: JSON.stringify(body),
 })
 assert.deepEqual(await (await fetch(accountEndpoint + '/status')).json(), { configured: false })
-const credentials = { username: 'music-owner', password: 'unique-test-password-123' }
+const credentials = { username: 'music-owner', password: 'abcdef' }
 assert.equal((await post('/setup', credentials, 'a'.repeat(64))).status, 401)
 assert.equal((await post('/setup', credentials, setupKey || key)).status, 201)
 assert.equal((await post('/setup', credentials, key)).status, 409)
@@ -81,10 +81,10 @@ assert.equal(secondRead.revision, 3)
 assert.deepEqual(secondRead.library, content)
 assert.equal((await fetch(endpoint, { method: 'PUT', headers: secondHeaders, body: JSON.stringify({ revision: 2, library: content }) })).status, 409)
 assert.equal((await post('/password', { password: 'a-new-long-password-456' }, key)).status, 401)
-assert.equal((await post('/password', { password: 'short' }, firstToken)).status, 400)
-assert.equal((await post('/password', { password: 'a-new-long-password-456' }, firstToken)).status, 200)
+assert.equal((await post('/password', { password: '12345' }, firstToken)).status, 400)
+assert.equal((await post('/password', { password: '123456' }, firstToken)).status, 200)
 assert.equal((await post('/login', credentials)).status, 401)
-assert.equal((await post('/login', { ...credentials, password: 'a-new-long-password-456' })).status, 200)
+assert.equal((await post('/login', { ...credentials, password: '123456' })).status, 200)
 assert.equal((await fetch(endpoint, { headers: firstHeaders })).status, 200)
 assert.equal((await post('/logout', {}, firstToken)).status, 200)
 assert.equal((await fetch(endpoint, { headers: firstHeaders })).status, 401)
