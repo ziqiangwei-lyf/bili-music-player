@@ -188,7 +188,10 @@ export default {
         const result = await env.DB.prepare('INSERT OR IGNORE INTO account (id, username, password_salt, password_hash, password_iterations, created_at) VALUES (1, ?, ?, ?, ?, ?)')
           .bind(body.username, salt, hash, passwordIterations, Math.floor(Date.now() / 1000)).run()
         return result.meta.changes ? json({ created: true }, 201, headers) : json({ error: 'Account already configured' }, 409, headers)
-      } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
+      } catch (error) {
+        console.error('Account setup failed:', error?.name, error?.message)
+        return json({ error: 'Sync temporarily unavailable' }, 503, headers)
+      }
     }
     if (path === '/api/account/logout') {
       const token = bearer(request)
