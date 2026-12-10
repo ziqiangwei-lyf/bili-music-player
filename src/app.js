@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
-import { lyricIndex } from './playback.js'
+import { lyricIndex, seekWithoutRestart } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
@@ -38,7 +38,8 @@ let recommendationPool = Array.isArray(recommendationCache.tracks) ? recommendat
 let recommendationSignature = recommendationCache.signature || '', recommendationUpdated = recommendationCache.updated || 0
 let recommendationRequest = null, recommendationTimer, recommendationPage = 0, recommendationSeedOffset = 0
 let recommendationLastAttempt = 0, recommendationNote = ''
-let chosenVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
+const savedVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
+let chosenVolume = Number.isFinite(savedVolume) ? Math.max(0, Math.min(1, savedVolume)) : 1
 const current = () => queue[index]
 const icons = {
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
@@ -192,7 +193,7 @@ function command(kind, value) {
   if (!current()) return
   if (kind === 'play') player.play()
   if (kind === 'pause') player.pause()
-  if (kind === 'seek') player.seekTime(value)
+  if (kind === 'seek') seekWithoutRestart(player, value)
   if (kind === 'volume') player.volume = value
 }
 function seekTo(seconds) {
@@ -236,6 +237,7 @@ function renderTransport() {
   if (!seeking) {
     $('seek').max = media?.duration || 1
     $('seek').value = media?.currentTime || 0
+    $('seek').style.setProperty('--fill', `${Math.min(100, 100 * Number($('seek').value) / Number($('seek').max))}%`)
     $('elapsed').textContent = formatTime(media?.currentTime)
   }
   $('duration').textContent = formatTime(media?.duration)
@@ -741,11 +743,22 @@ $('mode').onclick = () => {
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   renderTransport()
 }
-$('seek').oninput = () => { seeking = true; $('elapsed').textContent = formatTime(Number($('seek').value)) }
+$('seek').oninput = () => {
+  seeking = true
+  $('elapsed').textContent = formatTime(Number($('seek').value))
+  $('seek').style.setProperty('--fill', `${100 * Number($('seek').value) / Number($('seek').max)}%`)
+}
 $('seek').onchange = () => { seeking = false; seekTo(Number($('seek').value)) }
 $('volume').value = chosenVolume
+function renderVolume() {
+  $('volume-value').value = `${Math.round(chosenVolume * 100)}%`
+  $('volume').style.setProperty('--fill', `${chosenVolume * 100}%`)
+  $('volume').setAttribute('aria-valuetext', `${Math.round(chosenVolume * 100)}%`)
+}
+renderVolume()
 $('volume').oninput = () => {
   chosenVolume = Number($('volume').value)
+  renderVolume()
   localStorage.setItem('bili-music-volume', String(chosenVolume))
   command('volume', chosenVolume)
 }

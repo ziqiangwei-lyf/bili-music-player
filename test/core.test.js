@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { lyricIndex, nextTrack, parseLyrics } from '../src/playback.js'
+import { lyricIndex, nextTrack, parseLyrics, seekWithoutRestart } from '../src/playback.js'
 
 test('advances on end, stops at queue end, loops or shuffles without repeating the current track', () => {
   const queue = ['a', 'b', 'c']
@@ -17,4 +17,22 @@ test('parses multiple lyric time tags, ordering and offset', () => {
   assert.equal(lines[0].at, 1.75)
   assert.equal(lyricIndex(lines, 3), 1)
   assert.equal(lyricIndex(lines, 1), -1)
+})
+
+test('seeks a playing HTML5 stream without restarting Howler, with fallback when paused', () => {
+  const element = { currentTime: 10 }
+  let updates = 0, fallback = 0
+  const player = { currentHowl: { _webAudio: false, _sounds: [{ _node: element }], playing: () => true },
+    sendFrameUpdate: () => { updates++ }, seekTime: () => { fallback++ } }
+  seekWithoutRestart(player, 42)
+  assert.equal(element.currentTime, 42)
+  assert.equal(updates, 1)
+  assert.equal(fallback, 0)
+  player.currentHowl.playing = () => false
+  seekWithoutRestart(player, 53)
+  assert.equal(fallback, 1)
+  player.currentHowl.playing = () => true
+  player.currentHowl._sounds[0]._node = { set currentTime(_) { throw new Error('not seekable') } }
+  seekWithoutRestart(player, 64)
+  assert.equal(fallback, 2)
 })

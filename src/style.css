@@ -130,3 +130,45 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
   body:not(.show-now-playing) .now .lyrics{display:flex;flex:1;flex-direction:column;min-height:0;margin-top:0}
   body:not(.show-now-playing) .now .lyrics #lyrics{flex:1;min-height:0;max-height:none;padding-block:90px}
 }
+
+/* Desktop keeps the music library and playback controls in focus. */
+@media(min-width:761px){
+  :root{--dock-h:84px}
+  main{padding-top:28px}
+  .topbar{margin-bottom:22px}
+  .topbar h1{font-size:24px;letter-spacing:-.035em}
+  .hero{min-height:82px;background:transparent;border:0;border-bottom:1px solid #e9e8eb;border-radius:0;color:var(--text)}
+  .hero::before{display:none}
+  .hero-copy{display:flex;align-items:center;gap:22px;padding:8px 0 20px}
+  .hero-eyebrow{display:none}
+  .hero h2{margin:0;font-size:19px;line-height:1.35;white-space:nowrap;letter-spacing:-.025em}
+  .hero p{flex:1;font-size:12px;line-height:1.6;color:var(--muted)}
+  .hero-play{flex:none;margin:0;background:#fbf0f2;color:var(--red);border:1px solid #edccd2;min-height:38px}
+  .hero-play:hover:not(:disabled){background:#f5e3e6}
+  .recommendations{margin-top:26px}
+  .recommendation-heading{margin-bottom:16px}
+  .recommendation-heading h2{font-size:21px;letter-spacing:-.025em}
+  .recommendation-heading p{font-size:12px;margin-top:4px}
+  .recommendation-list{gap:24px 17px}
+  .recommendation-cover{border-radius:8px;background:#f5eff0;box-shadow:0 1px 2px #2a202111}
+  .recommendation-name{font-size:13px;font-weight:600;line-height:1.5;max-height:48px}
+  .recommendation-reason,.recommendation-card-actions>span{font-size:11px}
+  .dock{grid-template-columns:minmax(165px,1fr) minmax(300px,440px) minmax(245px,1fr);gap:16px;padding:8px 22px;background:rgba(255,255,255,.985);border-top-color:#e7e7ea;box-shadow:0 -8px 28px #26222c0b}
+  .current>img{width:46px;height:46px;border-radius:7px}
+  .current strong{font-size:13px;font-weight:600}
+  .current small{font-size:11px}
+  .progress{font-size:10px;gap:10px}
+  .dock-tools{width:245px;gap:8px}
+  .dock-tools input{max-width:none;flex:1}
+  .dock-tools output{min-width:32px;text-align:right;font-size:11px;font-variant-numeric:tabular-nums;color:#5f6068}
+  .dock-tools .icon{margin-left:0}
+  #seek,#volume{appearance:none;-webkit-appearance:none;height:24px;min-height:24px;border:0;padding:0;background:linear-gradient(to right,var(--red) var(--fill,0%),#e3e4e8 var(--fill,0%)) center/100% 4px no-repeat;border-radius:0}
+  #seek::-webkit-slider-runnable-track,#volume::-webkit-slider-runnable-track{height:4px;background:transparent}
+  #seek::-webkit-slider-thumb,#volume::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;margin-top:-4px;border:2px solid white;border-radius:50%;background:var(--red);box-shadow:0 1px 5px #25202840}
+  #seek::-moz-range-track,#volume::-moz-range-track{height:4px;background:transparent}
+  #seek::-moz-range-thumb,#volume::-moz-range-thumb{width:10px;height:10px;border:2px solid white;border-radius:50%;background:var(--red);box-shadow:0 1px 5px #25202840}
+  #seek:focus-visible,#volume:focus-visible{outline:2px solid var(--red);outline-offset:2px;border-radius:8px}
+}
+@media(min-width:761px) and (max-width:950px){.hero p{display:none}.dock{grid-template-columns:minmax(135px,1fr) minmax(250px,1.3fr) 174px;gap:8px;padding-inline:12px}.dock-tools{width:174px;gap:5px}.dock-tools output{min-width:28px}}
+@media(min-width:1250px){.recommendation-list{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:760px){#volume-value{display:none}}
