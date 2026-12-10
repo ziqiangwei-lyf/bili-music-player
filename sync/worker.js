@@ -174,7 +174,9 @@ export default {
       } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
     if (path === '/api/account/setup') {
-      if (!authorized(request, env.SYNC_KEY)) return json({ error: 'Invalid setup key' }, 401, headers)
+      if (!authorized(request, env.SYNC_KEY) && !authorized(request, env.ACCOUNT_SETUP_KEY)) {
+        return json({ error: 'Invalid setup key' }, 401, headers)
+      }
       try {
         const body = await accountRequest(request)
         if (!/^[A-Za-z0-9_.-]{3,40}$/.test(body?.username ?? '') ||

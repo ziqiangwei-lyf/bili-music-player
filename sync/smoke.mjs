@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 const endpoint = 'http://127.0.0.1:8792/api/library'
 const key = process.env.SYNC_KEY
 assert.match(key ?? '', /^[0-9a-f]{64}$/i, 'Provide the local test SYNC_KEY')
+const setupKey = process.env.ACCOUNT_SETUP_KEY
+if (setupKey) assert.match(setupKey, /^[0-9a-f]{64}$/i, 'Provide a 64-character ACCOUNT_SETUP_KEY')
 const headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }
 const get = () => fetch(endpoint, { headers })
 const put = (revision, library) => fetch(endpoint, {
@@ -60,7 +62,7 @@ const post = (path, body, token) => fetch(accountEndpoint + path, {
 assert.deepEqual(await (await fetch(accountEndpoint + '/status')).json(), { configured: false })
 const credentials = { username: 'music-owner', password: 'unique-test-password-123' }
 assert.equal((await post('/setup', credentials, 'a'.repeat(64))).status, 401)
-assert.equal((await post('/setup', credentials, key)).status, 201)
+assert.equal((await post('/setup', credentials, setupKey || key)).status, 201)
 assert.equal((await post('/setup', credentials, key)).status, 409)
 assert.deepEqual(await (await fetch(accountEndpoint + '/status')).json(), { configured: true })
 assert.equal((await post('/login', { ...credentials, password: 'incorrect' })).status, 401)
