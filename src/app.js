@@ -12,8 +12,18 @@ import './style.css'
 const $ = id => document.getElementById(id)
 const native = isTauri()
 const fetchNative = async (...args) => (await import('@tauri-apps/plugin-http')).fetch(...args)
-const storageKey = 'bili-music-library-v1'
+const legacyStorageKey = 'bili-music-library-v1'
+const guestStorageKey = `${legacyStorageKey}:guest`
+const accountStorageKey = username => username.toLowerCase() === 'robin' ? legacyStorageKey : `${legacyStorageKey}:account:${username.toLowerCase()}`
 const blankLibrary = () => ({ favorites: [], playlists: [], history: [] })
+const storedSession = localStorage.getItem('bili-music-session') || ''
+const accountHint = localStorage.getItem('bili-music-account-user') || ''
+const storedUsername = storedSession ? accountHint : ''
+if (!storedSession && accountHint) {
+  localStorage.removeItem('bili-music-account-user')
+  if (!localStorage.getItem(guestStorageKey)) localStorage.setItem(guestStorageKey, JSON.stringify({ library: blankLibrary(), revision: 0, dirty: false }))
+}
+let storageKey = storedUsername ? accountStorageKey(storedUsername) : localStorage.getItem(guestStorageKey) ? guestStorageKey : legacyStorageKey
 function readStorage(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
 }
@@ -33,7 +43,8 @@ let media = null, activeLyric = -1, seeking = false
 const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
 let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
-const recommendationCache = readStorage('bili-music-recommendations-v1', {})
+let recommendationStorageKey = `${storageKey}:recommendations`
+const recommendationCache = readStorage(recommendationStorageKey, {})
 let recommendationPool = Array.isArray(recommendationCache.tracks) ? recommendationCache.tracks.slice(0, 160) : []
 let recommendationSignature = recommendationCache.signature || '', recommendationUpdated = recommendationCache.updated || 0
 let recommendationRequest = null, recommendationTimer, recommendationPage = 0, recommendationSeedOffset = 0
@@ -527,7 +538,7 @@ async function loadRecommendations() {
     recommendationPool = found.tracks.slice(0, 160); recommendationSignature = signature; recommendationUpdated = Date.now()
     recommendationSeedOffset += seeds.length
     recommendationNote = recommendationTracks().length ? (found.failed ? '已为你保留可用推荐，部分来源暂时未响应。' : '') : '这批曲目已经听过了，稍后再换一批试试。'
-    try { localStorage.setItem('bili-music-recommendations-v1', JSON.stringify({ signature, updated: recommendationUpdated, tracks: recommendationPool })) } catch { /* Continue with the in-memory cache. */ }
+    try { localStorage.setItem(recommendationStorageKey, JSON.stringify({ signature, updated: recommendationUpdated, tracks: recommendationPool })) } catch { /* Continue with the in-memory cache. */ }
   } catch (error) {
     if (recommendationRequest === controller) recommendationNote = controller.signal.aborted ? '推荐加载超时，可点击换一批重试。' : error.message
   } finally {
@@ -641,7 +652,7 @@ async function matchImport(parsed) {
 }
 $('playlist-import').onclick = () => {
   stopImport(); importParsed = null; importMatches = []; importMissing = []
-  $('import-link').value = ''; $('import-file').value = ''; $('import-unmatched').replaceChildren()
+  $('import-link').value = ''; $('import-file').value = ''; $('import-file-name').textContent = '支持 CSV、JSON、TXT'; $('import-unmatched').replaceChildren()
   $('import-confirm').disabled = true
   importStatus('文件和链接都只用于读取歌曲信息；确认前不会修改曲库。')
   $('import-dialog').showModal()
@@ -661,10 +672,12 @@ $('import-link-start').onclick = async () => {
 $('import-file').onchange = async () => {
   const file = $('import-file').files?.[0]
   if (!file) return
+  $('import-file-name').textContent = file.name
   stopImport()
   try { await matchImport(parsePlaylistFile(await file.text(), file.name)) }
   catch (error) { importStatus(error.message || '文件读取失败。'); $('import-confirm').disabled = true }
 }
+$('import-file-button').onclick = () => $('import-file').click()
 $('import-cancel').onclick = () => { stopImport(); $('import-dialog').close() }
 $('import-dialog').addEventListener('close', stopImport)
 $('import-confirm').onclick = () => {
@@ -791,14 +804,38 @@ $('source-link').onclick = async event => {
 }
 const syncUrl = `${(import.meta.env.VITE_SYNC_URL || 'https://bili-music-sync.plaud-academy.workers.dev').replace(/\/$/, '')}/api/library`
 const accountUrl = syncUrl.replace(/\/api\/library$/, '/api/account')
-let session = localStorage.getItem('bili-music-session') || ''
+let session = storedSession
 let key = session || localStorage.getItem('bili-music-sync-key') || ''
-let syncUser = localStorage.getItem('bili-music-account-user') || ''
-let setupMode = false
+let syncUser = storedUsername
+let authMode = 'login'
 let syncing = false
 let syncTimer
 let changeNumber = 0
 let conflict = null
+function switchLocalLibrary(username) {
+  const nextKey = username ? accountStorageKey(username) : guestStorageKey
+  if (nextKey === storageKey) return
+  persist()
+  pauseRecommendations()
+  player.pause()
+  player.setNewPlaylist([])
+  queue = []; index = -1; media = null
+  setNowOpen(false, false)
+  storageKey = nextKey
+  const saved = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
+  library = saved.library; revision = saved.revision; dirty = saved.dirty
+  recommendationStorageKey = `${storageKey}:recommendations`
+  const recommendations = readStorage(recommendationStorageKey, {})
+  recommendationPool = Array.isArray(recommendations.tracks) ? recommendations.tracks.slice(0, 160) : []
+  recommendationSignature = recommendations.signature || ''
+  recommendationUpdated = recommendations.updated || 0
+  recommendationLastAttempt = 0; recommendationNote = ''; recommendationPage = 0
+  selectedPlaylist = null
+  persist()
+  renderTransport()
+  renderCollection()
+  scheduleRecommendations()
+}
 function setConflict(snapshot) {
   conflict = snapshot
   $('sync-conflict').hidden = !snapshot
@@ -806,22 +843,29 @@ function setConflict(snapshot) {
 }
 function setSyncStatus(message) {
   $('sync-status').textContent = message
-  $('sync-open').querySelector('span:last-child').textContent = conflict ? '处理同步冲突' : session ? '已登录 · ' + syncUser : '双端同步'
+  const label = conflict ? '处理同步冲突' : session ? '已登录 · ' + syncUser : '双端同步'
+  $('sync-open').querySelector('span:last-child').textContent = label
+  $('sync-open-mobile').setAttribute('aria-label', label)
 }
 function renderSyncForm() {
   const loggedIn = !!session
+  $('sync-modes').hidden = loggedIn
+  $('sync-mode-login').setAttribute('aria-pressed', String(authMode === 'login'))
+  $('sync-mode-register').setAttribute('aria-pressed', String(authMode === 'register'))
   $('sync-login-fields').hidden = loggedIn
-  $('sync-setup-fields').hidden = loggedIn || !setupMode
+  $('sync-register-fields').hidden = loggedIn || authMode !== 'register'
+  $('sync-register-confirm').disabled = loggedIn || authMode !== 'register'
   $('sync-change-fields').hidden = !loggedIn
+  $('sync-new-password').disabled = $('sync-confirm-password').disabled = !loggedIn
   $('sync-change-password').hidden = !loggedIn
   $('sync-submit').hidden = loggedIn
   $('sync-disconnect').hidden = !key
   $('sync-intro').textContent = loggedIn
     ? `已登录 ${syncUser}。收藏、歌单和最近播放会自动同步。`
-    : setupMode ? '首次创建账号后，手机和电脑都可以用它登录。原同步密钥只需填写这一次。'
-      : '登录同一账号，自动同步收藏、歌单和最近播放。'
-  $('sync-submit').textContent = setupMode ? '创建账号并同步' : '登录并同步'
-  $('sync-password').autocomplete = setupMode ? 'new-password' : 'current-password'
+    : authMode === 'register' ? '注册个人账号后，在手机和电脑上登录同一账号即可同步。'
+      : '登录同一账号，自动同步你的收藏、歌单和最近播放。'
+  $('sync-submit').textContent = authMode === 'register' ? '注册并同步' : '登录并同步'
+  $('sync-password').autocomplete = authMode === 'register' ? 'new-password' : 'current-password'
 }
 async function accountRequest(path, body, credential) {
   const response = await (native ? fetchNative : fetch)(accountUrl + path, {
@@ -830,7 +874,7 @@ async function accountRequest(path, body, credential) {
   })
   const result = await response.json()
   if (!response.ok) throw new Error((path === '/password' && response.status === 401 ? '登录已过期，请重新登录。' :
-    { 401: '账号、密码或原同步密钥不正确。', 409: '账号已创建，请直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status]) || result.error || '请求失败。')
+    { 401: '账号或密码不正确。', 409: '账号已被使用，请换一个名称或直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status]) || result.error || '请求失败。')
   return result
 }
 function queueSync() {
@@ -871,6 +915,10 @@ async function syncLibrary() {
       if (session === activeKey) {
         session = ''; key = ''
         localStorage.removeItem('bili-music-session')
+        localStorage.removeItem('bili-music-account-user')
+        syncUser = ''; authMode = 'login'
+        $('sync-user').value = $('sync-password').value = $('sync-register-confirm').value = ''
+        switchLocalLibrary('')
         renderSyncForm()
         setSyncStatus('登录已过期，请重新登录。')
         throw new Error('登录已过期，请重新登录。')
@@ -905,54 +953,42 @@ async function syncLibrary() {
     if (key && key !== activeKey) queueSync()
   }
 }
-$('sync-open').onclick = async () => {
+$('sync-mode-login').onclick = () => { authMode = 'login'; renderSyncForm(); setSyncStatus('输入账号密码即可登录。') }
+$('sync-mode-register').onclick = () => { authMode = 'register'; renderSyncForm(); setSyncStatus('设置账号和至少 6 位密码。') }
+$('sync-open').onclick = () => {
   $('sync-user').value = syncUser
   $('sync-password').value = ''
   $('sync-new-password').value = $('sync-confirm-password').value = ''
-  $('sync-key').value = localStorage.getItem('bili-music-sync-key') || ''
+  $('sync-register-confirm').value = ''
   $('sync-dialog').showModal()
   renderSyncForm()
   if (session) { setSyncStatus('已连接。'); return }
-  setSyncStatus('正在检查账号状态…')
-  try {
-    const response = await (native ? fetchNative : fetch)(accountUrl + '/status')
-    if (!response.ok) throw new Error()
-    setupMode = !(await response.json()).configured
-    renderSyncForm()
-    setSyncStatus(setupMode ? '请设置账号和至少 6 位密码。' : '输入账号密码即可连接已有曲库。')
-  } catch { setSyncStatus('无法连接同步服务，请检查网络后重试。') }
+  setSyncStatus(authMode === 'register' ? '设置账号和至少 6 位密码。' : '输入账号密码即可登录。')
 }
+$('sync-open-mobile').onclick = () => $('sync-open').click()
 $('sync-form').onsubmit = async event => {
   event.preventDefault()
   if (session) { $('sync-change-password').click(); return }
   const username = $('sync-user').value.trim(), password = $('sync-password').value
   if (!username || !password) { setSyncStatus('请输入账号和密码。'); return }
-  const oldKey = $('sync-key').value.trim()
-  if (setupMode && (!/^[a-f0-9]{64}$/i.test(oldKey) || password.length < 6)) {
-    setSyncStatus('首次创建账号需要原同步密钥和至少 6 位密码。'); return
+  if (authMode === 'register' && (!/^[A-Za-z0-9_.-]{3,40}$/.test(username) || password.length < 6 || password.length > 128)) {
+    setSyncStatus('账号需 3–40 位英文字母、数字、点、下划线或短横线；密码需 6–128 位。'); return
   }
+  if (authMode === 'register' && password !== $('sync-register-confirm').value) { setSyncStatus('两次输入的密码不一致。'); return }
   $('sync-submit').disabled = true
-  setSyncStatus(setupMode ? '正在创建账号…' : '正在登录…')
+  setSyncStatus(authMode === 'register' ? '正在注册…' : '正在登录…')
   try {
-    if (setupMode) {
-      await accountRequest('/setup', { username, password }, oldKey)
-      setupMode = false
-    }
-    const result = await accountRequest('/login', { username, password })
-    const hadLegacy = !!key && key === (localStorage.getItem('bili-music-sync-key') || '')
+    const result = await accountRequest(authMode === 'register' ? '/register' : '/login', { username, password })
+    switchLocalLibrary(result.username)
     session = result.token; key = session; syncUser = result.username
+    authMode = 'login'
     localStorage.setItem('bili-music-session', session)
     localStorage.setItem('bili-music-account-user', syncUser)
     localStorage.removeItem('bili-music-sync-key')
-    if (!hadLegacy) {
-      revision = 0
-      dirty = Object.values(library).some(items => items.length > 0)
-      persist()
-    }
-    $('sync-password').value = ''; $('sync-key').value = ''
+    $('sync-password').value = ''; $('sync-register-confirm').value = ''
     setConflict(null)
     renderSyncForm()
-    setSyncStatus('登录成功，正在同步曲库…')
+    setSyncStatus('已连接，正在同步曲库…')
   } catch (error) { setSyncStatus(error.message || '登录失败，请检查网络。'); return }
   finally { $('sync-submit').disabled = false }
   void syncLibrary()
@@ -973,12 +1009,15 @@ $('sync-change-password').onclick = async () => {
 }
 $('sync-disconnect').onclick = async () => {
   const oldSession = session
-  key = ''; session = ''
+  key = ''; session = ''; syncUser = ''; authMode = 'login'
+  $('sync-user').value = $('sync-password').value = $('sync-register-confirm').value = ''
   localStorage.removeItem('bili-music-session')
+  localStorage.removeItem('bili-music-account-user')
   localStorage.removeItem('bili-music-sync-key')
   setConflict(null)
+  switchLocalLibrary('')
   renderSyncForm()
-  setSyncStatus('已退出登录，本机曲库仍保留。')
+  setSyncStatus('已退出登录。原账号的本机曲库仍保留，重新登录即可查看。')
   if (oldSession) {
     try { await (native ? fetchNative : fetch)(accountUrl + '/logout', { method: 'POST', headers: { Authorization: `Bearer ${oldSession}` } }) }
     catch { /* The local session is already discarded; its server expiry still applies. */ }

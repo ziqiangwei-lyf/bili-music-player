@@ -108,6 +108,7 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 .playlist-actions .outline{padding-inline:12px}
 #import-dialog[open],#export-dialog[open]{display:grid;gap:12px}
 .sync-fields{display:grid;gap:8px}
+.sync-modes{display:flex;gap:4px;padding:4px;background:var(--surface);border-radius:10px}.sync-modes button{flex:1;min-height:40px;font-size:13px;color:var(--muted)}.sync-modes button[aria-pressed="true"]{background:white;color:var(--red);font-weight:650;box-shadow:0 1px 4px #25212b14}
 .sync-fields[hidden]{display:none}
 #import-dialog>p,#export-dialog>p{font-size:12px;line-height:1.7}
 #import-dialog>label{font-size:12px}
@@ -122,6 +123,17 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
   .current-area{gap:0}
   .current-area #current-favorite{width:40px;min-width:40px}
   .show-now-playing .dock .current-area{position:absolute;left:22px;bottom:20px}
+}
+
+.sync-mobile{display:none}
+.import-heading{padding-bottom:5px}.import-eyebrow{display:block;margin-bottom:5px;color:var(--red);font-size:11px;font-weight:700;letter-spacing:.08em}.import-heading h2{font-size:23px;letter-spacing:-.04em}.import-heading p{margin-top:6px;color:var(--muted);font-size:13px}.import-source{display:grid;gap:8px}.import-source label{font-size:13px;font-weight:650}.import-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:11px}.import-divider::before,.import-divider::after{content:"";height:1px;flex:1;background:var(--line)}.import-file-button{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:12px 14px;text-align:left;border:1px solid #e6e2e4;border-radius:12px;background:#faf8f9}.import-file-button>span:first-child{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:10px;background:var(--red-soft);color:var(--red)}.import-file-button>span:nth-child(2){min-width:0;flex:1}.import-file-button strong,.import-file-button small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.import-file-button strong{font-size:13px}.import-file-button small{margin-top:3px;font-size:11px;color:var(--muted)}.import-file-arrow{font-size:24px;color:var(--muted)}#import-status{font-size:11px;line-height:1.55;color:var(--muted)}
+@media(max-width:760px){
+  .rail-bottom{display:none}nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav .sync-mobile{display:flex}
+  .topbar h1{padding-right:0}
+  #import-dialog{position:fixed;inset:auto 0 0;width:100%;max-width:none;max-height:calc(100dvh - 12px);margin:0;padding:22px 20px calc(18px + env(safe-area-inset-bottom));border:0;border-radius:22px 22px 0 0;box-shadow:0 -12px 55px #25212b24}
+  #import-dialog[open]{gap:15px}.import-heading{padding-bottom:2px}.import-link-row{display:grid;gap:9px}.import-link-row button{width:100%;min-height:46px}.import-file-button{min-height:68px}
+  #import-dialog .dialog-actions{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 1.5fr;gap:10px;margin:0 -20px calc(-18px - env(safe-area-inset-bottom));padding:13px 20px calc(18px + env(safe-area-inset-bottom));background:white;border-top:1px solid var(--line)}
+  #import-dialog .dialog-actions button{min-height:46px}
 }
 
 /* The persistent side panel is for following lyrics; the full player keeps its cover view. */

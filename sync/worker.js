@@ -46,18 +46,25 @@ function bearer(request) {
   const value = request.headers.get('Authorization') || ''
   return /^Bearer [a-f0-9]{64}$/i.test(value) ? value.slice(7) : null
 }
-async function sessionAuthorized(request, db) {
+async function sessionAccount(request, db) {
   const token = bearer(request)
-  if (!token) return false
+  if (!token) return null
   const tokenHash = await sha256(token)
-  const row = await db.prepare('SELECT expires_at FROM sessions WHERE token_hash = ? AND account_id = 1')
+  const row = await db.prepare('SELECT account_id, expires_at FROM account_sessions WHERE token_hash = ?')
     .bind(tokenHash).first()
-  if (!row || row.expires_at <= Math.floor(Date.now() / 1000)) return false
+  if (!row || row.expires_at <= Math.floor(Date.now() / 1000)) return null
   if (row.expires_at < Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60) {
-    await db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?')
+    await db.prepare('UPDATE account_sessions SET expires_at = ? WHERE token_hash = ?')
       .bind(Math.floor(Date.now() / 1000) + sessionSeconds, tokenHash).run()
   }
-  return true
+  return row.account_id
+}
+async function createSession(db, accountId, username) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)))
+  const expiresAt = Math.floor(Date.now() / 1000) + sessionSeconds
+  await db.prepare('INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)')
+    .bind(await sha256(token), accountId, expiresAt).run()
+  return { token, username, expiresAt }
 }
 
 const validText = (value, max, allowEmpty = false) =>
@@ -118,8 +125,8 @@ async function readBody(request) {
   }
 }
 
-async function readLibrary(db) {
-  const row = await db.prepare('SELECT revision, content FROM library WHERE id = 1').first()
+async function readLibrary(db, accountId) {
+  const row = await db.prepare('SELECT revision, content FROM libraries WHERE account_id = ?').bind(accountId).first()
   return { revision: row.revision, library: row.content === null ? null : JSON.parse(row.content) }
 }
 
@@ -127,7 +134,7 @@ export default {
   async fetch(request, env) {
     const headers = { 'Cache-Control': 'no-store', Vary: 'Origin', 'X-Content-Type-Options': 'nosniff' }
     const path = new URL(request.url).pathname
-    if (!['/api/library', '/api/account/status', '/api/account/setup', '/api/account/login', '/api/account/logout', '/api/account/password'].includes(path)) {
+    if (!['/api/library', '/api/account/status', '/api/account/setup', '/api/account/register', '/api/account/login', '/api/account/logout', '/api/account/password'].includes(path)) {
       return json({ error: 'Not found' }, 404, headers)
     }
 
@@ -147,7 +154,10 @@ export default {
       return json({ error: 'Method not allowed' }, 405, { ...headers, Allow: allowed.join(', ') })
     }
     if (path === '/api/account/status') {
-      try { return json({ configured: !!(await env.DB.prepare('SELECT id FROM account WHERE id = 1').first()) }, 200, headers) }
+      try {
+        const owner = await env.DB.prepare('SELECT username FROM accounts WHERE id = 1').first()
+        return json({ configured: !!owner && owner.username !== '__owner_pending__' }, 200, headers)
+      }
       catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
     if (path === '/api/account/login') {
@@ -160,18 +170,35 @@ export default {
         if (typeof body?.username !== 'string' || typeof body?.password !== 'string') {
           return json({ error: 'Invalid credentials' }, 400, headers)
         }
-        const row = await env.DB.prepare('SELECT username, password_salt, password_hash, password_iterations FROM account WHERE id = 1').first()
+        const row = await env.DB.prepare('SELECT id, username, password_salt, password_hash, password_iterations FROM accounts WHERE username = ?')
+          .bind(body.username).first()
         const salt = row?.password_salt || '0'.repeat(32)
         const expected = row?.password_hash || '0'.repeat(64)
         const actual = await passwordHash(body.password, salt, row?.password_iterations || passwordIterations)
-        if (!row || body.username !== row.username || !crypto.subtle.timingSafeEqual(actual, unhex(expected))) {
+        if (!row || body.username.toLowerCase() !== row.username.toLowerCase() || !crypto.subtle.timingSafeEqual(actual, unhex(expected))) {
           return json({ error: 'Invalid credentials' }, 401, headers)
         }
-        const token = hex(crypto.getRandomValues(new Uint8Array(32)))
-        const expiresAt = Math.floor(Date.now() / 1000) + sessionSeconds
-        await env.DB.prepare('INSERT INTO sessions (token_hash, account_id, expires_at) VALUES (?, 1, ?)')
-          .bind(await sha256(token), expiresAt).run()
-        return json({ token, username: row.username, expiresAt }, 200, headers)
+        return json(await createSession(env.DB, row.id, row.username), 200, headers)
+      } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
+    }
+    if (path === '/api/account/register') {
+      try {
+        const actor = await sha256(request.headers.get('CF-Connecting-IP') || 'local')
+        if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: `register:${actor}` })).success) {
+          return json({ error: 'Too many registrations' }, 429, headers)
+        }
+        const body = await accountRequest(request)
+        if (!/^[A-Za-z0-9_.-]{3,40}$/.test(body?.username ?? '') ||
+            typeof body?.password !== 'string' || body.password.length < 6 || body.password.length > 128) {
+          return json({ error: 'Invalid username or password' }, 400, headers)
+        }
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
+        const hash = hex(await passwordHash(body.password, salt, passwordIterations))
+        const account = await env.DB.prepare(
+          'INSERT INTO accounts (id, username, password_salt, password_hash, password_iterations, created_at) VALUES ((SELECT COALESCE(MAX(id), 1) + 1 FROM accounts), ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING id'
+        ).bind(body.username, salt, hash, passwordIterations, Math.floor(Date.now() / 1000)).first()
+        if (!account) return json({ error: 'Username already exists' }, 409, headers)
+        return json(await createSession(env.DB, account.id, body.username), 201, headers)
       } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
     if (path === '/api/account/setup') {
@@ -186,7 +213,7 @@ export default {
         }
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
         const hash = hex(await passwordHash(body.password, salt, passwordIterations))
-        const result = await env.DB.prepare('INSERT OR IGNORE INTO account (id, username, password_salt, password_hash, password_iterations, created_at) VALUES (1, ?, ?, ?, ?, ?)')
+        const result = await env.DB.prepare("UPDATE accounts SET username = ?, password_salt = ?, password_hash = ?, password_iterations = ?, created_at = ? WHERE id = 1 AND username = '__owner_pending__'")
           .bind(body.username, salt, hash, passwordIterations, Math.floor(Date.now() / 1000)).run()
         return result.meta.changes ? json({ created: true }, 201, headers) : json({ error: 'Account already configured' }, 409, headers)
       } catch (error) {
@@ -196,11 +223,12 @@ export default {
     }
     if (path === '/api/account/logout') {
       const token = bearer(request)
-      if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run()
+      if (token) await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash = ?').bind(await sha256(token)).run()
       return json({ loggedOut: true }, 200, headers)
     }
     if (path === '/api/account/password') {
-      if (!await sessionAuthorized(request, env.DB)) return json({ error: 'Unauthorized' }, 401, headers)
+      const accountId = await sessionAccount(request, env.DB)
+      if (!accountId) return json({ error: 'Unauthorized' }, 401, headers)
       const body = await accountRequest(request)
       if (typeof body?.password !== 'string' || body.password.length < 6 || body.password.length > 128) {
         return json({ error: 'Password must be 6–128 characters' }, 400, headers)
@@ -208,12 +236,13 @@ export default {
       try {
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
         const hash = hex(await passwordHash(body.password, salt, passwordIterations))
-        await env.DB.prepare('UPDATE account SET password_salt = ?, password_hash = ?, password_iterations = ? WHERE id = 1')
-          .bind(salt, hash, passwordIterations).run()
+        await env.DB.prepare('UPDATE accounts SET password_salt = ?, password_hash = ?, password_iterations = ? WHERE id = ?')
+          .bind(salt, hash, passwordIterations, accountId).run()
         return json({ changed: true }, 200, headers)
       } catch { return json({ error: 'Sync temporarily unavailable' }, 503, headers) }
     }
-    if (!authorized(request, env.SYNC_KEY) && !await sessionAuthorized(request, env.DB)) {
+    const accountId = authorized(request, env.SYNC_KEY) ? 1 : await sessionAccount(request, env.DB)
+    if (!accountId) {
       return json({ error: 'Unauthorized' }, 401, { ...headers, 'WWW-Authenticate': 'Bearer' })
     }
     if (request.method === 'PUT') {
@@ -222,7 +251,7 @@ export default {
     }
 
     try {
-      if (request.method === 'GET') return json(await readLibrary(env.DB), 200, headers)
+      if (request.method === 'GET') return json(await readLibrary(env.DB, accountId), 200, headers)
       const body = await readBody(request)
       if (body === null) return json({ error: 'Library exceeds 1 MiB' }, 413, headers)
 
@@ -240,11 +269,11 @@ export default {
       }
 
       const updated = await env.DB.prepare(
-        'UPDATE library SET revision = revision + 1, content = ? WHERE id = 1 AND revision = ? RETURNING revision'
-      ).bind(JSON.stringify(library), revision).first()
+        'UPDATE libraries SET revision = revision + 1, content = ? WHERE account_id = ? AND revision = ? RETURNING revision'
+      ).bind(JSON.stringify(library), accountId, revision).first()
       return updated
         ? json({ revision: updated.revision, library }, 200, headers)
-        : json(await readLibrary(env.DB), 409, headers)
+        : json(await readLibrary(env.DB, accountId), 409, headers)
     } catch {
       return json({ error: 'Sync temporarily unavailable' }, 503, headers)
     }
