@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
-import { lyricIndex, seekWithoutRestart } from './playback.js'
+import { lyricFill, lyricIndex, seekWithoutRestart } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
@@ -247,7 +247,7 @@ function prepareLyrics(track) {
   lyricRequest?.abort(); lyricRequest = null
   lyricTrackId = track.bvid
   lyricEntry = lyricCache[track.bvid] || null
-  lyricAttempted = !!lyricEntry
+  lyricAttempted = !!lyricEntry?.wordTimingChecked
   lyricScrollUntil = 0
   lyricMessage = '正在读取音频信息以匹配歌词…'
   renderLyrics()
@@ -258,13 +258,14 @@ async function loadLyrics(force = false) {
   lyricRequest?.abort()
   const controller = new AbortController()
   lyricRequest = controller; lyricAttempted = true
-  lyricEntry = null; lyricMessage = '正在自动匹配歌词…'
+  const previous = lyricEntry
+  lyricEntry = previous || null; lyricMessage = '正在自动匹配歌词…'
   renderLyrics()
   const timeout = setTimeout(() => controller.abort(), 12000)
   try {
     const found = await lookupLyrics(track, duration, controller.signal)
     if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
-    lyricEntry = found
+    lyricEntry = found || previous
     lyricMessage = '未找到这首歌的歌词'
     if (found) {
       lyricCache = Object.fromEntries([[track.bvid, found], ...Object.entries(lyricCache).filter(([id]) => id !== track.bvid)].slice(0, 50))
@@ -294,8 +295,9 @@ function renderLyrics() {
   $('lyrics').replaceChildren(...(lines.length ? lines.map(line => {
     const text = displayLyricText(line.text, preserveJapanese)
     if (!text) { const gap = node('span', 'lyric-gap'); gap.setAttribute('aria-hidden', 'true'); return gap }
-    const item = button(text, () => { lyricScrollUntil = 0; seekTo(line.at) })
+    const item = button('', () => { lyricScrollUntil = 0; seekTo(line.at) })
     item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${text}`)
+    item.append(node('span', 'lyric-ink', text))
     return item
   }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', displayLyricText(text, preserveJapanese))) :
     [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
@@ -311,7 +313,9 @@ function updateLyrics(seconds, force = false) {
       $('lyrics').children[next].classList.add('active')
       $('lyrics').children[next].setAttribute('aria-current', 'true')
     }
-  } else if (!force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
+  }
+  $('lyrics').children[next]?.style.setProperty('--lyric-fill', `${lyricFill(lines[next], seconds, lines[next + 1]?.at, media?.duration)}%`)
+  if (next === activeLyric && !force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
   if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
   const container = $('lyrics'), line = container.children[next]

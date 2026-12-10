@@ -46,3 +46,23 @@ export function lyricIndex(lines, seconds) {
   }
   return -1
 }
+
+export function lyricFill(line, seconds, nextAt, duration) {
+  if (!line || seconds <= line.at) return 0
+  const end = line.end > line.at ? line.end : Math.min(nextAt || duration || line.at + 6, line.at + 8)
+  const progress = (at, until) => Math.max(0, Math.min(1, (seconds - at) / Math.max(.01, until - at)))
+  const words = line.words?.filter(word => word.at >= line.at && word.text)
+  if (words?.length > 1 && words.map(word => word.text).join('') === line.text) {
+    const total = [...line.text].length
+    let done = 0
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index], length = [...word.text].length
+      if (seconds < word.at) return 100 * done / total
+      const until = word.end || words[index + 1]?.at || end
+      if (seconds < until) return 100 * (done + length * progress(word.at, until)) / total
+      done += length
+    }
+    return 100
+  }
+  return 100 * progress(line.words?.[0]?.at ?? line.at, end)
+}

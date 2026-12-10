@@ -1,8 +1,28 @@
 import { parseLyrics } from './playback.js'
+import YAML from 'yaml'
 
-const client = 'Shenggui/0.3.2 (https://github.com/ziqiangwei-lyf/bili-music-player)'
+const client = 'Shenggui/0.3.3 (https://github.com/ziqiangwei-lyf/bili-music-player)'
 const noise = /(?:hi[ -]?res|无损(?:音质)?|高音质|超高清|超清|高清|\b[248]k\b|\b\d{3,4}p\b|\b\d{2,3}fps\b|\bMV\b|官方|修复版?|完整版|动态歌词|歌词版|纯享版|杜比音效|原版伴奏|原版|\b(?:feat|ft)\.?)/gi
 export const fold = text => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+export function wordTimedLines(record) {
+  if (!record.hasWordSync || typeof record.lyricsfile !== 'string' || record.lyricsfile.length > 128000) return []
+  try {
+    const file = YAML.parse(record.lyricsfile)
+    if (!Array.isArray(file?.lines)) return []
+    return file.lines.slice(0, 1500).flatMap(line => {
+      const at = Number(line.start_ms) / 1000
+      if (!Number.isFinite(at) || at < 0 || typeof line.text !== 'string') return []
+      const words = Array.isArray(line.words) ? line.words.slice(0, 200).flatMap(word => {
+        const start = Number(word.start_ms) / 1000
+        if (!Number.isFinite(start) || typeof word.text !== 'string') return []
+        const end = Number(word.end_ms) / 1000
+        return [{ text: word.text, at: start, end: Number.isFinite(end) && end > start ? end : null }]
+      }) : []
+      const end = Number(line.end_ms) / 1000
+      return [{ at, text: line.text, end: Number.isFinite(end) && end > at ? end : null, words }]
+    }).sort((a, b) => a.at - b.at)
+  } catch { return [] }
+}
 export function songHints(track) {
   const original = String(track.title || '').normalize('NFKC')
   const quoted = [...original.matchAll(/[《「『]([^》」』]{1,35})[》」』]/g)].map(match => match[1]).filter(text => !/\s/.test(text) || text.length < 28)
@@ -24,16 +44,18 @@ export function chooseLyrics(records, track, duration) {
     const artistMatch = artist.length >= 2 && context.includes(artist)
     const difference = Math.abs(Number(record.duration) - duration)
     const timed = Number.isFinite(difference) && difference <= Math.min(5, Math.max(3, duration * .015))
-    const lines = typeof record.syncedLyrics === 'string' && record.syncedLyrics.length <= 128000 ? parseLyrics(record.syncedLyrics).slice(0, 1500) : []
+    const timedLines = wordTimedLines(record)
+    const lines = timedLines.length ? timedLines :
+      typeof record.syncedLyrics === 'string' && record.syncedLyrics.length <= 128000 ? parseLyrics(record.syncedLyrics).slice(0, 1500) : []
     const synced = timed && lines.length > 1 && lines.at(-1).at <= duration + 3
     const version = /live|现场|演唱会/i.test(track.title) === /live|现场|演唱会/i.test(record.trackName + ' ' + record.albumName)
-    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -12) + (synced ? 8 : 0) - Math.min(20, difference / 5 || 0) }
+    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -12) + (synced ? 8 : 0) + (lines.some(line => line.words?.length > 1) ? 4 : 0) - Math.min(20, difference / 5 || 0) }
   }).filter(Boolean).sort((a, b) => b.score - a.score || Number(a.record.id) - Number(b.record.id))
   const best = ranked[0]
   if (!best || best.score < 55) return null
   const { record, lines, synced } = best
   return { id: record.id, title: record.trackName, artist: record.artistName, duration,
-    instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? lines : [],
+    instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? lines : [], wordTimingChecked: true,
     plain: hints.instrumental ? '' : String(record.plainLyrics || '').slice(0, 64000) }
 }
 

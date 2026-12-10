@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { songHints, chooseLyrics, createLyricsLookup } from '../src/lyrics.js'
+import { songHints, chooseLyrics, createLyricsLookup, wordTimedLines } from '../src/lyrics.js'
 const track = { title: '【4K Hi-Res无损音质】《晴天》- 周杰伦 -“故事的小黄花”', artist: '音乐上传者' }
 const record = { id: 1, trackName: '晴天', artistName: '周杰伦', duration: 270, syncedLyrics: '[00:00]A\n[00:20]B', plainLyrics: 'A\nB' }
 test('removes video quality decorations and extracts the song without using uploader as artist', () => {
@@ -17,6 +17,13 @@ test('prefers the matching duration, rejects unrelated titles and does not inven
   assert.equal(chooseLyrics([record], track,315).plain,'A\nB')
   assert.equal(chooseLyrics([record], {title:'晴天 伴奏 周杰伦'},270).instrumental,true)
   assert.equal(chooseLyrics([record], {title:'晴天 伴奏 周杰伦'},270).lines.length,0)
+})
+test('reads LRCLIB word timings without treating plain LRC as word synced', () => {
+  const lyricsfile = `version: '1.0'\nlines:\n  - text: 你好世界\n    start_ms: 10000\n    end_ms: 14000\n    words:\n      - text: 你好\n        start_ms: 10000\n        end_ms: 12000\n      - text: 世界\n        start_ms: 12000\n        end_ms: 14000\n  - text: 下一句\n    start_ms: 15000\n    end_ms: 18000\n`
+  const lines = wordTimedLines({ hasWordSync: true, lyricsfile })
+  assert.deepEqual(lines[0].words.map(word => word.at), [10, 12])
+  assert.equal(chooseLyrics([{ ...record, hasWordSync: true, lyricsfile }], track, 270).lines[0].end, 14)
+  assert.deepEqual(wordTimedLines({ hasWordSync: false, lyricsfile }), [])
 })
 test('lookup sends cleaned metadata and propagates cancellation and service errors', async () => {
   let called = 0

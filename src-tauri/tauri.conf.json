@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Bili Music Player",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "identifier": "com.robin.bilimusic",
   "build": {
     "beforeDevCommand": "npm run dev",
