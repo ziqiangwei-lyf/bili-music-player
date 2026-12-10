@@ -47,7 +47,7 @@
         </div>
       </section>
       <section class="collection" aria-labelledby="collection-title">
-        <div class="section-heading"><div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">搜一首喜欢的歌，开始今天的音乐。</p></div><button id="playlist-new" class="outline" hidden>＋ 新建歌单</button></div>
+        <div class="section-heading"><div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">搜一首喜欢的歌，开始今天的音乐。</p></div><div class="playlist-actions"><button id="playlist-import" class="outline" hidden>导入歌单</button><button id="playlist-export" class="outline" hidden disabled>导出歌单</button><button id="playlist-new" class="outline" hidden>＋ 新建歌单</button></div></div>
         <ul id="playlist-list" class="playlist-list" hidden></ul>
         <div class="list-heading" id="list-heading" hidden><span>歌曲</span><span>收藏 / 歌单</span></div>
         <ul id="tracks" class="track-list"></ul>
@@ -83,6 +83,23 @@
   <dialog id="queue-dialog" aria-labelledby="queue-title">
     <div class="panel-heading"><h2 id="queue-title">播放队列</h2><button data-close="queue-dialog">关闭</button></div>
     <ol id="queue-list"></ol>
+  </dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <h2 id="import-title">导入歌单</h2>
+    <p class="muted">粘贴网易云公开歌单链接，或选择 CSV、JSON、TXT 导出文件。只读取歌单信息，不需要网易云账号密码。</p>
+    <label for="import-link">网易云歌单链接</label>
+    <div class="import-link-row"><input id="import-link" type="url" placeholder="https://music.163.com/playlist?id=…"><button id="import-link-start" class="primary" type="button">读取链接</button></div>
+    <label for="import-file">或选择导出文件</label>
+    <input id="import-file" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain">
+    <p id="import-status" role="status">文件和链接都只用于读取歌曲信息；确认前不会修改曲库。</p>
+    <ul id="import-unmatched" class="import-unmatched" aria-label="未匹配歌曲"></ul>
+    <div class="dialog-actions"><button id="import-cancel" type="button">取消</button><button id="import-confirm" class="primary" type="button" disabled>保存匹配歌曲</button></div>
+  </dialog>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <h2 id="export-title">导出歌单</h2>
+    <p class="muted">CSV 使用网易云导出工具常见的 index、title、artist、album 列。JSON 保留 B 站 BV 号，适合以后精确导回声轨。</p>
+    <p id="export-status" role="status"></p>
+    <div class="dialog-actions"><button data-close="export-dialog" type="button">取消</button><button id="export-csv" class="outline" type="button">导出 CSV</button><button id="export-json" class="primary" type="button">备份 JSON</button></div>
   </dialog>
   <dialog id="sync-dialog" aria-labelledby="sync-title">
     <form id="sync-form">

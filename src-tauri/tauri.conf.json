@@ -27,7 +27,7 @@
       ],
       "csp": {
         "default-src": "'self'",
-        "connect-src": "'self' ipc: http://ipc.localhost https://bili-music-sync.plaud-academy.workers.dev https://lrclib.net",
+        "connect-src": "'self' ipc: http://ipc.localhost https://bili-music-sync.plaud-academy.workers.dev https://lrclib.net https://music.163.com",
         "img-src": "'self' data: https://*.hdslb.com https://*.biliimg.com",
         "frame-src": "https://player.bilibili.com",
         "style-src": "'self' 'unsafe-inline'",
