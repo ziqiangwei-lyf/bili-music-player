@@ -4,6 +4,8 @@ import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen
 import { lyricIndex } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
+import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
+import { loadNeteasePlaylist } from './netease.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
@@ -103,6 +105,8 @@ function renderCollection() {
   if (searching) $('view-title').textContent = '搜索音乐'
   $('collection-title').textContent = tabs[tab]
   $('playlist-new').hidden = tab !== 'playlists'
+  $('playlist-import').hidden = $('playlist-export').hidden = tab !== 'playlists'
+  $('playlist-export').disabled = !library.playlists.some(list => list.id === selectedPlaylist)
   $('more').hidden = tab !== 'discover' || page >= pages
   $('more').disabled = !!request
   const playlists = $('playlist-list')
@@ -565,6 +569,127 @@ for (const tabButton of document.querySelectorAll('[data-tab]')) tabButton.oncli
   if (wasPlaying) tabButton.focus()
 }
 $('playlist-new').onclick = () => playlistDialog()
+let importRun = null, importParsed = null, importMatches = [], importMissing = []
+function importStatus(message) { $('import-status').textContent = message }
+function showImportReport() {
+  const count = importParsed?.songs.length || 0
+  $('import-confirm').disabled = !!importRun || !importMatches.length
+  importStatus(`读取 ${count} 首 · 匹配 ${importMatches.length} 首 · 未匹配 ${importMissing.length} 首${importParsed?.skipped.length ? ` · 原文件缺少歌名 ${importParsed.skipped.length} 首` : ''}。确认后新建歌单。`)
+  $('import-unmatched').replaceChildren(...importMissing.slice(0, 30).map(song => node('li', '', `${song.title}${song.artist ? ` · ${song.artist}` : ''}`)))
+  if (importMissing.length > 30) $('import-unmatched').append(node('li', '', `另有 ${importMissing.length - 30} 首未展示`))
+}
+function stopImport() { importRun?.abort(); importRun = null }
+async function matchImport(parsed) {
+  stopImport()
+  importParsed = parsed; importMatches = []; importMissing = []
+  $('import-unmatched').replaceChildren()
+  const controller = new AbortController()
+  importRun = controller
+  $('import-confirm').disabled = true
+  const seen = new Set()
+  try {
+    for (const [position, song] of parsed.songs.entries()) {
+      if (controller.signal.aborted) return
+      let track = song.track || null
+      if (!track) {
+        const artist = song.artist.split(/\s*\/\s*/)[0]
+        for (const term of [...new Set([`${song.title} ${artist}`.trim(), song.title])]) {
+          const requestController = new AbortController()
+          const abortRequest = () => requestController.abort()
+          controller.signal.addEventListener('abort', abortRequest, { once: true })
+          const timeout = setTimeout(abortRequest, 10000)
+          try {
+            const found = await searchMusic(term, 1, { signal: requestController.signal })
+            track = matchBilibiliSong(song, found.tracks)
+            if (track) break
+          } catch { if (controller.signal.aborted) return }
+          finally { clearTimeout(timeout); controller.signal.removeEventListener('abort', abortRequest) }
+        }
+      }
+      if (track && !seen.has(track.bvid)) {
+        seen.add(track.bvid)
+        importMatches.push({ ...track, cover: coverUrl(track.cover || track.img_url), img_url: coverUrl(track.img_url || track.cover) })
+      } else importMissing.push(song)
+      importStatus(`正在匹配 ${position + 1}/${parsed.songs.length} 首 · 已找到 ${importMatches.length} 首。搜索与播放时长取决于 B 站响应。`)
+      if (!song.track) await new Promise(resolve => setTimeout(resolve, 180))
+    }
+    showImportReport()
+  } finally {
+    if (importRun === controller) { importRun = null; $('import-confirm').disabled = !importMatches.length }
+  }
+}
+$('playlist-import').onclick = () => {
+  stopImport(); importParsed = null; importMatches = []; importMissing = []
+  $('import-link').value = ''; $('import-file').value = ''; $('import-unmatched').replaceChildren()
+  $('import-confirm').disabled = true
+  importStatus('文件和链接都只用于读取歌曲信息；确认前不会修改曲库。')
+  $('import-dialog').showModal()
+}
+$('import-link-start').onclick = async () => {
+  stopImport()
+  const controller = new AbortController()
+  importRun = controller
+  $('import-confirm').disabled = true
+  importStatus('正在读取网易云公开歌单…')
+  try {
+    const parsed = await loadNeteasePlaylist($('import-link').value, { signal: controller.signal })
+    if (importRun === controller) await matchImport(parsed)
+  } catch (error) { if (!controller.signal.aborted) importStatus(error.message || '读取失败，请改用导出文件。') }
+  finally { if (importRun === controller) importRun = null }
+}
+$('import-file').onchange = async () => {
+  const file = $('import-file').files?.[0]
+  if (!file) return
+  stopImport()
+  try { await matchImport(parsePlaylistFile(await file.text(), file.name)) }
+  catch (error) { importStatus(error.message || '文件读取失败。'); $('import-confirm').disabled = true }
+}
+$('import-cancel').onclick = () => { stopImport(); $('import-dialog').close() }
+$('import-dialog').addEventListener('close', stopImport)
+$('import-confirm').onclick = () => {
+  if (importRun || !importParsed || !importMatches.length) return
+  const chunks = Math.ceil(importMatches.length / 100)
+  if (library.playlists.length + chunks > 30) { importStatus('歌单数量会超过 30 个，请先整理现有歌单。'); return }
+  const added = []
+  for (let i = 0; i < chunks; i++) added.push({ id: crypto.randomUUID(),
+    name: `${importParsed.name}${chunks > 1 ? ` (${i + 1})` : ''}`.slice(0, 80),
+    tracks: importMatches.slice(i * 100, (i + 1) * 100) })
+  const updated = { ...library, playlists: [...library.playlists, ...added] }
+  if (new TextEncoder().encode(JSON.stringify(updated)).length > 900000) {
+    importStatus('曲库接近同步服务大小上限，请先减少导入数量。'); return
+  }
+  library.playlists.push(...added)
+  selectedPlaylist = added[0].id
+  $('import-dialog').close()
+  changedLibrary()
+}
+async function downloadPlaylist(content, filename, type) {
+  if (native) {
+    const { save } = await import('@tauri-apps/plugin-dialog')
+    const path = await save({ defaultPath: filename })
+    if (!path) return false
+    await (await import('@tauri-apps/plugin-fs')).writeTextFile(path, content)
+    return true
+  }
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const link = node('a')
+  link.href = url; link.download = filename
+  document.body.append(link); link.click(); link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+  return true
+}
+$('playlist-export').onclick = () => { $('export-status').textContent = ''; $('export-dialog').showModal() }
+for (const [id, extension, make, type] of [
+  ['export-csv', 'csv', exportPlaylistCsv, 'text/csv;charset=utf-8'],
+  ['export-json', 'json', exportPlaylistJson, 'application/json;charset=utf-8'],
+]) $(id).onclick = async () => {
+  const playlist = library.playlists.find(list => list.id === selectedPlaylist)
+  if (!playlist) return
+  try {
+    const saved = await downloadPlaylist(make(playlist), `${playlist.name.replace(/[\\/:*?"<>|]/g, '_')}.${extension}`, type)
+    if (saved) $('export-dialog').close()
+  } catch (error) { $('export-status').textContent = `保存失败：${error.message || error}` }
+}
 $('playlist-form').onsubmit = event => {
   event.preventDefault()
   let list = targetTrack && library.playlists.find(entry => entry.id === $('playlist-choice').value)

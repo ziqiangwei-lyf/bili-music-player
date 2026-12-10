@@ -26,7 +26,7 @@ export async function relatedMusic(bvid, { signal } = {}) {
   return data.data.slice(0, 40).filter(item => item.bvid && item.title && item.pic && item.owner).map(item => {
     const track = window.listen1Bilibili.bi_convert_song2({ ...item, author: item.owner.name || '', mid: item.owner.mid })
     const seconds = Number(item.duration) || 0
-    return { ...track, bvid: item.bvid, cover: track.img_url, seconds, category: item.tname || item.tnamev2 || '',
+    return { ...track, img_url: coverUrl(track.img_url), bvid: item.bvid, cover: coverUrl(track.img_url), seconds, category: item.tname || item.tnamev2 || '',
       duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '' }
   })
 }
@@ -80,13 +80,13 @@ export function searchMusic(keyword, page = 1, { signal } = {}) {
     signal?.addEventListener('abort', onAbort, { once: true })
     window.addEventListener('unhandledrejection', onError)
     window.listen1Bilibili.search('https://local/?' + new URLSearchParams({ keywords: keyword.trim(), curpage: String(page) })).success(found => {
-      finish({ tracks: found.result.map(track => ({ bvid: track.id.slice('bitrack_v_'.length),
-        title: track.title, artist: track.artist, cover: track.img_url, duration: '', ...track })), pages: Math.max(1, Math.ceil(found.total / 42)) })
+      finish({ tracks: found.result.map(track => ({ ...track, bvid: track.id.slice('bitrack_v_'.length),
+        title: track.title, artist: track.artist, cover: coverUrl(track.img_url), img_url: coverUrl(track.img_url), duration: '' })), pages: Math.max(1, Math.ceil(found.total / 42)) })
     })
   })
 }
 export function toListen1(track) {
-  return { ...track, id: track.id || 'bitrack_v_' + track.bvid, img_url: track.img_url || track.cover,
+  return { ...track, id: track.id || 'bitrack_v_' + track.bvid, img_url: coverUrl(track.img_url || track.cover),
     source: 'bilibili', source_url: track.source_url || 'https://www.bilibili.com/video/' + track.bvid }
 }
 export function coverUrl(value) {

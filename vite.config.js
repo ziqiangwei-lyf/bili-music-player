@@ -5,8 +5,21 @@ const mediaAllowed = url => url.protocol === 'https:' && !url.username && !url.p
   ['bilivideo.com', 'bilivideo.cn', 'akamaized.net'].some(host => url.hostname.endsWith('.' + host))
 const apiAllowed = url => url.origin === 'https://api.bilibili.com' &&
   ['/x/web-interface/search/type', '/x/web-interface/view', '/x/player/playurl', '/x/web-interface/archive/related'].includes(url.pathname)
+const neteaseAllowed = url => url.origin === 'https://music.163.com' &&
+  ['/api/v6/playlist/detail', '/api/song/detail'].includes(url.pathname)
 export default defineConfig({
   plugins: [{ name: 'listen1-dev-transport', configureServer(server) {
+    server.middlewares.use('/__netease-api', async (req, res) => {
+      let url
+      try { url = new URL(new URL(req.url, 'http://localhost').searchParams.get('url')) } catch { res.statusCode = 400; res.end(); return }
+      if (req.method !== 'GET' || !neteaseAllowed(url)) { res.statusCode = 403; res.end(); return }
+      try {
+        const response = await fetch(url, { redirect: 'error', headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0' } })
+        res.statusCode = response.status
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.end(await response.text())
+      } catch { res.statusCode = 502; res.end() }
+    })
     for (const [path, allowed] of [['/__listen1-api', apiAllowed], ['/__listen1-media', mediaAllowed]]) {
       server.middlewares.use(path, async (req, res) => {
         let url
