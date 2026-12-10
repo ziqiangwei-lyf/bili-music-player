@@ -10,6 +10,20 @@ export function nextTrack(queue, index, mode, naturalEnd, random = Math.random) 
   return mode === 'loop' || !naturalEnd ? 0 : -1
 }
 
+export function seekWithoutRestart(player, seconds) {
+  const audio = player.currentHowl
+  const element = audio?._sounds?.[0]?._node
+  if (audio?.playing() && !audio._webAudio && element && Number.isFinite(seconds)) {
+    try {
+      // Howler's HTML5 seek pauses and restarts playback, which can audibly interrupt a stream.
+      element.currentTime = seconds
+      player.sendFrameUpdate()
+      return
+    } catch { /* Use Howler's seek path if this media element cannot seek directly. */ }
+  }
+  player.seekTime(seconds)
+}
+
 export function parseLyrics(text) {
   const offset = Number(text.match(/\[offset:([+-]?\d+)\]/i)?.[1] ?? 0) / 1000
   const lines = []
