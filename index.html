@@ -17,6 +17,7 @@
         <button data-tab="favorites"><span data-icon="heart"></span><span>喜欢</span></button>
         <button data-tab="playlists"><span data-icon="playlist"></span><span>歌单</span></button>
         <button data-tab="history"><span data-icon="history"></span><span>最近</span></button>
+        <button id="sync-open-mobile" class="sync-mobile" aria-label="双端同步"><span data-icon="cloud"></span><span>同步</span></button>
       </nav>
       <div class="rail-bottom"><p>让喜欢的声音<br>多陪你一会儿。</p><button id="sync-open" class="sync-open" aria-label="双端同步" title="双端同步"><span data-icon="cloud"></span><span>双端同步</span></button></div>
     </aside>
@@ -85,12 +86,10 @@
     <ol id="queue-list"></ol>
   </dialog>
   <dialog id="import-dialog" aria-labelledby="import-title">
-    <h2 id="import-title">导入歌单</h2>
-    <p class="muted">粘贴网易云公开歌单链接，或选择 CSV、JSON、TXT 导出文件。只读取歌单信息，不需要网易云账号密码。</p>
-    <label for="import-link">网易云歌单链接</label>
-    <div class="import-link-row"><input id="import-link" type="url" placeholder="https://music.163.com/playlist?id=…"><button id="import-link-start" class="primary" type="button">读取链接</button></div>
-    <label for="import-file">或选择导出文件</label>
-    <input id="import-file" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain">
+    <div class="import-heading"><span class="import-eyebrow">从网易云带过来</span><h2 id="import-title">导入歌单</h2><p>粘贴公开歌单链接，或选择已导出的文件。</p></div>
+    <div class="import-source"><label for="import-link">歌单链接</label><div class="import-link-row"><input id="import-link" type="url" placeholder="粘贴网易云歌单链接"><button id="import-link-start" class="primary" type="button">读取链接</button></div></div>
+    <div class="import-divider"><span>或者使用文件</span></div>
+    <div class="import-source"><input id="import-file" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" hidden><button id="import-file-button" class="import-file-button" type="button"><span data-icon="playlist" aria-hidden="true"></span><span><strong>选择歌单文件</strong><small id="import-file-name">支持 CSV、JSON、TXT</small></span><span class="import-file-arrow" aria-hidden="true">›</span></button></div>
     <p id="import-status" role="status">文件和链接都只用于读取歌曲信息；确认前不会修改曲库。</p>
     <ul id="import-unmatched" class="import-unmatched" aria-label="未匹配歌曲"></ul>
     <div class="dialog-actions"><button id="import-cancel" type="button">取消</button><button id="import-confirm" class="primary" type="button" disabled>保存匹配歌曲</button></div>
@@ -105,15 +104,19 @@
     <form id="sync-form">
       <h2 id="sync-title">双端同步</h2>
       <p id="sync-intro" class="muted">登录同一账号，同步收藏、歌单和最近播放。</p>
+      <div id="sync-modes" class="sync-modes" role="group" aria-label="账号操作">
+        <button id="sync-mode-login" type="button" aria-pressed="true">登录</button>
+        <button id="sync-mode-register" type="button" aria-pressed="false">注册新账号</button>
+      </div>
       <div id="sync-login-fields" class="sync-fields">
         <label for="sync-user">账号</label>
         <input id="sync-user" autocomplete="username" maxlength="40" spellcheck="false">
         <label for="sync-password">密码</label>
         <input id="sync-password" type="password" autocomplete="current-password">
       </div>
-      <div id="sync-setup-fields" class="sync-fields" hidden>
-        <label for="sync-key">原同步密钥（只在首次创建账号时填写）</label>
-        <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
+      <div id="sync-register-fields" class="sync-fields" hidden>
+        <label for="sync-register-confirm">再次输入密码</label>
+        <input id="sync-register-confirm" type="password" autocomplete="new-password" minlength="6" maxlength="128">
       </div>
       <div id="sync-change-fields" class="sync-fields" hidden>
         <label for="sync-new-password">设置新密码（至少 6 位）</label>
