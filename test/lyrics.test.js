@@ -7,6 +7,8 @@ test('removes video quality decorations and extracts the song without using uplo
   const hints = songHints(track)
   assert.ok(hints.titles.includes('晴天'))
   assert.ok(!/4K|Hi-Res|无损|音乐上传者|故事/.test(hints.queries.join(' ')))
+  assert.deepEqual(songHints({title:'【4K超高清】千本桜原版MV feat 初音ミク'}).queries,['千本桜 初音ミク'])
+  assert.ok(!songHints({title:'《晴天》-周杰伦 -‘故事的小黄花’'}).queries[0].includes('故事'))
 })
 test('prefers the matching duration, rejects unrelated titles and does not invent timestamps', () => {
   assert.equal(chooseLyrics([{...record,id:2,duration:315},record], track,270).id,1)

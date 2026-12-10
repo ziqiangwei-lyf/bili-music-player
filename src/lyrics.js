@@ -1,13 +1,13 @@
 import { parseLyrics } from './playback.js'
 
 const client = 'Shenggui/0.2.1 (https://github.com/ziqiangwei-lyf/bili-music-player)'
-const noise = /(?:hi[ -]?res|无损(?:音质)?|高音质|超清|高清|\b[248]k\b|\b\d{3,4}p\b|\b\d{2,3}fps\b|\bMV\b|官方|修复版?|完整版|动态歌词|歌词版|纯享版|杜比音效|原版伴奏)/gi
+const noise = /(?:hi[ -]?res|无损(?:音质)?|高音质|超高清|超清|高清|\b[248]k\b|\b\d{3,4}p\b|\b\d{2,3}fps\b|\bMV\b|官方|修复版?|完整版|动态歌词|歌词版|纯享版|杜比音效|原版伴奏|原版|\b(?:feat|ft)\.?)/gi
 export const fold = text => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 export function songHints(track) {
   const original = String(track.title || '').normalize('NFKC')
   const quoted = [...original.matchAll(/[《「『]([^》」』]{1,35})[》」』]/g)].map(match => match[1]).filter(text => !/\s/.test(text) || text.length < 28)
   const clean = original.replace(/[【\[]([^】\]]*)[】\]]/g, (_, text) => text.replace(noise, '').replace(/[\s·|｜-]/g, '') ? text + ' ' : ' ')
-    .replace(noise, ' ').replace(/[“”"].*$/, '').replace(/[《》「」『』]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(noise, ' ').replace(/[“”"‘’].*$/, '').replace(/[《》「」『』]/g, ' ').replace(/\s+/g, ' ').trim()
   const parts = clean.split(/\s+[-—–]\s+|[|｜丨]/).map(text => text.trim()).filter(Boolean)
   const titles = [...new Set([...quoted, ...parts, clean])].filter(text => text.length > 0 && text.length <= 80)
   const queries = [...new Set([quoted.length ? [quoted[0], clean.replace(quoted[0], '')].join(' ').trim() : clean, quoted[0]])].filter(Boolean).map(text => text.replace(/[-—–|｜丨]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 2)
