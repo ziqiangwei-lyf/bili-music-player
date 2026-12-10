@@ -1,10 +1,12 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { searchVideos, playerPage, videoPage } from './bilibili.js'
-import { lyricIndex, nextTrack, parseLyrics } from './playback.js'
+import { videoPage } from './bilibili.js'
+import { searchMusic, relatedMusic, toListen1, player } from './listen1.js'
+import { lyricIndex } from './playback.js'
+import { createLyricsLookup } from './lyrics.js'
+import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
-const playerOrigin = 'https://player.bilibili.com'
 const native = isTauri()
 const fetchNative = async (...args) => (await import('@tauri-apps/plugin-http')).fetch(...args)
 const storageKey = 'bili-music-library-v1'
@@ -14,20 +16,40 @@ function readStorage(key, fallback) {
 }
 let { library, revision, dirty } = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
 function persist() { localStorage.setItem(storageKey, JSON.stringify({ library, revision, dirty })) }
-let lyricsByVideo = readStorage('bili-music-lyrics', {})
+let lyricCache = readStorage('bili-music-auto-lyrics-v1', {})
+let lyricTrackId, lyricEntry = null, lyricRequest = null, lyricAttempted = false
+let lyricMessage = '播放歌曲后自动匹配歌词', lyricScrollUntil = 0
+const lookupLyrics = createLyricsLookup((...args) => native ? fetchNative(...args) : fetch(...args))
 let tab = 'discover'
 let selectedPlaylist = null
 let targetTrack = null
 let results = []
 let page = 0, pages = 0, query = '', request = null
-let queue = [], index = -1, previousTracks = [], generation = 0
-let media = null, endHandled = false, bridgeTimer, activeLyric = -1, seeking = false
-const modes = ['order', 'shuffle', 'loop', 'single']
+let queue = [], index = -1
+let media = null, activeLyric = -1, seeking = false
+const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
-let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'order'
+let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
+const recommendationCache = readStorage('bili-music-recommendations-v1', {})
+let recommendationPool = Array.isArray(recommendationCache.tracks) ? recommendationCache.tracks.slice(0, 160) : []
+let recommendationSignature = recommendationCache.signature || '', recommendationUpdated = recommendationCache.updated || 0
+let recommendationRequest = null, recommendationTimer, recommendationPage = 0, recommendationSeedOffset = 0
+let recommendationLastAttempt = 0, recommendationNote = ''
 let chosenVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 const current = () => queue[index]
 const icons = {
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
+  playlist: '<path d="M4 6h11M4 11h8M4 16h7m6-5v8m0-8 4-1v7"/><ellipse cx="15" cy="19" rx="2" ry="1.5"/><ellipse cx="19" cy="17" rx="2" ry="1.5"/>',
+  history: '<path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-5v6l4 2"/>',
+  cloud: '<path d="M7 18H6a4 4 0 0 1-.3-8A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1m-5 3V12m-3 3 3-3 3 3"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  music: '<path d="M9 18V6l11-2v12M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',
+  headphones: '<path d="M4 14v-3a8 8 0 0 1 16 0v3M4 12H3v7h4v-7zm16 0h1v7h-4v-7z"/>',
+  wave: '<path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/>',
+  volume: '<path d="m3 9 4 0 5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  'chevron-down': '<path d="m5 9 7 7 7-7"/>',
+  'chevron-left': '<path d="m15 5-7 7 7 7"/>',
+
   play: '<path d="m8 5 12 7-12 7z" fill="currentColor"/>',
   pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
   previous: '<path d="M5 5v14m14-14L8 12l11 7z"/>',
@@ -51,13 +73,21 @@ function button(label, onClick, glyph) {
   return item
 }
 const tabs = { discover: '搜索结果', favorites: '我的收藏', playlists: '我的歌单', history: '最近播放' }
-function chooseTab(key) {
+function chooseTab(key, keepSearch = false) {
+  if (key === 'discover' && !keepSearch) {
+    request?.abort(); request = null
+    query = ''; results = []; page = 0; pages = 0
+    $('keyword').value = ''
+    $('collection-status').textContent = '搜一首喜欢的歌，开始今天的音乐。'
+  }
   tab = key
+  $('view-title').textContent = { discover: '发现音乐', favorites: '我喜欢的音乐', playlists: '我的歌单', history: '最近播放' }[key]
   for (const nav of document.querySelectorAll('[data-tab]')) {
     if (nav.dataset.tab === key) nav.setAttribute('aria-current', 'page')
     else nav.removeAttribute('aria-current')
   }
   renderCollection()
+  scheduleRecommendations()
 }
 function visibleTracks() {
   if (tab === 'discover') return results
@@ -65,7 +95,12 @@ function visibleTracks() {
   return library.playlists.find(list => list.id === selectedPlaylist)?.tracks ?? []
 }
 function renderCollection() {
-  $('discovery').hidden = tab !== 'discover'
+  renderRecommendations()
+  const searching = tab === 'discover' && !!query
+  $('discovery').hidden = tab !== 'discover' || searching
+  $('search-back').hidden = !searching
+  document.querySelector('.topbar').classList.toggle('has-search', searching)
+  if (searching) $('view-title').textContent = '搜索音乐'
   $('collection-title').textContent = tabs[tab]
   $('playlist-new').hidden = tab !== 'playlists'
   $('more').hidden = tab !== 'discover' || page >= pages
@@ -87,22 +122,25 @@ function renderCollection() {
     }
   }
   const tracks = visibleTracks()
+  $('collection-empty').hidden = tracks.length > 0 || !!request || tab === 'discover'
+  $('list-heading').hidden = tracks.length === 0
   if (tab !== 'discover') $('collection-status').textContent = tracks.length ? `${tracks.length} 首` :
     tab === 'playlists' ? '选择歌单查看曲目，或新建一个歌单。' : '这里还没有曲目。'
   $('tracks').replaceChildren(...tracks.map((track, position) => {
     const item = node('li', 'track')
     const art = track.cover ? node('img') : node('span', 'art-placeholder')
     if (track.cover) {
-      art.alt = ''; art.loading = 'lazy'; art.src = track.cover
+      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = track.cover
       art.onerror = () => art.replaceWith(node('span', 'art-placeholder'))
     }
     const name = button(`播放：${track.title}`, () => {
       queue = [...tracks]
       index = -1
-      previousTracks = []
+      player.setNewPlaylist(tracks.map(toListen1))
       startTrack(position)
     })
     name.className = 'track-title'
+    if (track.bvid === current()?.bvid) item.classList.add('is-current')
     name.setAttribute('aria-label', `播放 ${track.title}`)
     name.replaceChildren(node('strong', '', track.title), node('small', '', track.artist))
     const liked = library.favorites.some(item => item.bvid === track.bvid)
@@ -124,18 +162,18 @@ function renderCollection() {
 }
 
 async function runSearch(value, nextPage = 1) {
+  pauseRecommendations()
   request?.abort()
   const controller = new AbortController()
   request = controller
   query = value.trim()
   if (nextPage === 1) { results = []; page = 0; pages = 0 }
-  chooseTab('discover')
+  chooseTab('discover', true)
   $('keyword').value = query
   $('collection-status').textContent = '正在搜索 B 站…'
-  const fetcher = native ? fetchNative : (url, options) => fetch('/__bili' + url.pathname + url.search, options)
+  const timeout = setTimeout(() => controller.abort(), 15000)
   try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
-    const found = await searchVideos(query, nextPage, { fetcher, signal })
+    const found = await searchMusic(query, nextPage, { signal: controller.signal })
     if (request !== controller) return
     page = nextPage
     pages = found.pages
@@ -144,15 +182,17 @@ async function runSearch(value, nextPage = 1) {
   } catch (error) {
     if (request === controller) $('collection-status').textContent = `搜索失败：${error.message}`
   } finally {
+    clearTimeout(timeout)
     if (request === controller) { request = null; renderCollection() }
   }
 }
 
-const frame = $('player')
 function command(kind, value) {
-  const track = current()
-  if (!track) return
-  frame.contentWindow?.postMessage({ source: 'bili-music-player', kind, bvid: track.bvid, generation, value }, playerOrigin)
+  if (!current()) return
+  if (kind === 'play') player.play()
+  if (kind === 'pause') player.pause()
+  if (kind === 'seek') player.seekTime(value)
+  if (kind === 'volume') player.volume = value
 }
 function formatTime(seconds) {
   const secs = Math.floor(seconds || 0)
@@ -161,8 +201,8 @@ function formatTime(seconds) {
 function renderTransport() {
   const active = current()
   const ready = !!media?.ready
-  $('current-title').textContent = active?.title ?? '声轨'
-  $('current-artist').textContent = active?.artist ?? '选一首歌开始播放'
+  $('current-title').textContent = active?.title ?? '还没有播放音乐'
+  $('current-artist').textContent = active?.artist ?? '从一首喜欢的歌开始'
   $('previous').disabled = !active
   $('next').disabled = !active
   $('play').disabled = !ready
@@ -173,6 +213,7 @@ function renderTransport() {
   $('mode').setAttribute('aria-label', `播放模式：${modeLabel[mode]}`)
   $('seek').disabled = !ready || !media.duration
   $('volume').disabled = !ready
+  $('lyric-retry').disabled = !ready || !media.duration || !!lyricRequest
   if (!seeking) {
     $('seek').max = media?.duration || 1
     $('seek').value = media?.currentTime || 0
@@ -180,79 +221,290 @@ function renderTransport() {
   }
   $('duration').textContent = formatTime(media?.duration)
 }
+function prepareLyrics(track) {
+  if (!track || lyricTrackId === track.bvid) return
+  lyricRequest?.abort(); lyricRequest = null
+  lyricTrackId = track.bvid
+  lyricEntry = lyricCache[track.bvid] || null
+  lyricAttempted = !!lyricEntry
+  lyricScrollUntil = 0
+  lyricMessage = '正在读取音频信息以匹配歌词…'
+  renderLyrics()
+}
+async function loadLyrics(force = false) {
+  const track = current(), duration = media?.duration
+  if (!track || !Number.isFinite(duration) || duration <= 0 || (!force && lyricAttempted)) return
+  lyricRequest?.abort()
+  const controller = new AbortController()
+  lyricRequest = controller; lyricAttempted = true
+  lyricEntry = null; lyricMessage = '正在自动匹配歌词…'
+  renderLyrics()
+  const timeout = setTimeout(() => controller.abort(), 12000)
+  try {
+    const found = await lookupLyrics(track, duration, controller.signal)
+    if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
+    lyricEntry = found
+    lyricMessage = '未找到这首歌的歌词'
+    if (found) {
+      lyricCache = Object.fromEntries([[track.bvid, found], ...Object.entries(lyricCache).filter(([id]) => id !== track.bvid)].slice(0, 50))
+      try { localStorage.setItem('bili-music-auto-lyrics-v1', JSON.stringify(lyricCache)) } catch { /* Lyrics still work when storage is full. */ }
+    }
+  } catch (error) {
+    if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
+    lyricMessage = controller.signal.aborted ? '歌词请求超时，点击重试' : error.message || '歌词加载失败，请重试'
+  } finally {
+    clearTimeout(timeout)
+    if (controller === lyricRequest) { lyricRequest = null; renderLyrics(); updateLyrics(media?.currentTime || 0, true) }
+  }
+}
 function renderLyrics() {
-  const lines = lyricsByVideo[current()?.bvid] || []
+  const lines = lyricEntry?.lines || []
   activeLyric = -1
-  $('lyrics').replaceChildren(...(lines.length ? lines.map(line => node('p', 'lyric-line', line.text)) :
-    [node('p', 'muted', '暂无歌词')]))
+  $('lyric-retry').hidden = !!lyricRequest || !current()
+  $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
+  $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
+    `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist}${lines.length ? '' : ' · 暂无此版本的逐行时间轴'}` : lyricMessage
+  $('lyrics').replaceChildren(...(lines.length ? lines.map(line => {
+    const item = button(line.text || '♪', () => { command('seek', line.at); lyricScrollUntil = 0; updateLyrics(line.at, true) })
+    item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${line.text}`)
+    return item
+  }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', text)) :
+    [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
   $('lyrics').scrollTop = 0
 }
-function updateLyrics(seconds) {
-  const lines = lyricsByVideo[current()?.bvid] || []
+function updateLyrics(seconds, force = false) {
+  const lines = lyricEntry?.lines || []
   const next = lyricIndex(lines, seconds)
-  if (next === activeLyric) return
-  $('lyrics').children[activeLyric]?.classList.remove('active')
-  const line = $('lyrics').children[next]
-  if (line) {
-    line.classList.add('active')
-    $('lyrics').scrollTop = line.offsetTop - $('lyrics').offsetTop - $('lyrics').clientHeight / 3
-  }
+  if (next !== activeLyric) {
+    $('lyrics').children[activeLyric]?.classList.remove('active')
+    $('lyrics').children[activeLyric]?.removeAttribute('aria-current')
+    $('lyrics').children[next]?.classList.add('active')
+    $('lyrics').children[next]?.setAttribute('aria-current', 'true')
+  } else if (!force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
+  if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
+  const container = $('lyrics'), line = container.children[next]
+  if (line && (force || Date.now() >= lyricScrollUntil)) {
+    const top = container.scrollTop + line.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientHeight / 2 + line.clientHeight / 2
+    container.scrollTo({ top, behavior: force || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  }
 }
-function startTrack(nextIndex, remember = true) {
+for (const event of ['wheel', 'touchmove']) $('lyrics').addEventListener(event, () => { lyricScrollUntil = Date.now() + 4000 }, { passive: true })
+$('lyric-retry').onclick = () => loadLyrics(true)
+let coverBvid
+function renderNowTrack(track) {
+  if (!track) return
+  $('now-track-title').textContent = track.title
+  $('now-track-artist').textContent = track.artist
+  if (coverBvid === track.bvid) return
+  coverBvid = track.bvid
+  for (const id of ['now-cover', 'dock-cover']) {
+    const image = $(id)
+    image.referrerPolicy = 'no-referrer'
+    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    image.src = track.cover || '/cover-placeholder.svg'
+  }
+  $('now-cover').alt = track.title + ' 封面'
+}
+const mobileLayout = matchMedia('(max-width: 760px)')
+function setNowOpen(open, updateHistory = true) {
+  if (open) pauseRecommendations()
+  document.body.classList.toggle('show-now-playing', open)
+  $('main-content').inert = open
+  document.querySelector('.rail').inert = open
+  if (open) {
+    if (updateHistory && !history.state?.musicPlayer) history.pushState({ musicPlayer: true }, '')
+    $('now-close').focus()
+    updateLyrics(media?.currentTime || 0, true)
+  } else {
+    if (updateHistory && history.state?.musicPlayer) history.back()
+    $('now-jump').focus()
+    renderRecommendations()
+    scheduleRecommendations()
+  }
+}
+$('now-close').onclick = () => setNowOpen(false)
+function showLyrics(show) {
+  document.body.classList.toggle('show-lyrics', show)
+  $('cover-tab').setAttribute('aria-selected', String(!show))
+  $('lyrics-tab').setAttribute('aria-selected', String(show))
+  if (show) updateLyrics(media?.currentTime || 0, true)
+}
+$('cover-tab').onclick = () => showLyrics(false)
+$('lyrics-tab').onclick = () => showLyrics(true)
+for (const id of ['cover-tab', 'lyrics-tab']) $(id).onkeydown = event => {
+  if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    const next = id === 'cover-tab' ? 'lyrics-tab' : 'cover-tab'
+    $(next).click(); $(next).focus()
+  }
+}
+window.addEventListener('popstate', () => setNowOpen(!!history.state?.musicPlayer, false))
+mobileLayout.addEventListener('change', () => updateLyrics(media?.currentTime || 0, true))
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
+})
+function startTrack(nextIndex) {
   if (!queue[nextIndex]) return
-  if (remember && index !== nextIndex && queue[index]) previousTracks.push(index)
   index = nextIndex
-  generation++
   media = null
-  endHandled = false
   const track = current()
-  const initialGeneration = generation
+  pauseRecommendations()
   $('now-playing').classList.add('has-track')
-  $('player-empty').hidden = true
-  frame.hidden = false
-  frame.src = playerPage(track.bvid, true)
+  renderNowTrack(track)
   $('source-link').href = videoPage(track.bvid)
   $('source-link').hidden = false
-  $('lyric-pick').disabled = false
-  $('player-status').textContent = '正在加载 B 站播放器…'
+  $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
-  renderLyrics()
-  clearTimeout(bridgeTimer)
-  bridgeTimer = setTimeout(() => {
-    if (generation === initialGeneration && !media?.ready) $('player-status').textContent = '如未开始，请点击内嵌播放器。'
-  }, 7500)
-  if (matchMedia('(max-width: 800px)').matches) $('now-playing').scrollIntoView({ block: 'start' })
+  prepareLyrics(track)
+  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
+  player.play(nextIndex)
 }
-function advance(naturalEnd) {
-  const next = nextTrack(queue, index, mode, naturalEnd)
-  if (next >= 0) startTrack(next)
-  else $('player-status').textContent = '队列已播完。'
-}
-frame.addEventListener('load', () => command('hello'))
-window.addEventListener('message', event => {
-  const state = event.data
-  if (event.origin !== playerOrigin || event.source !== frame.contentWindow || state?.source !== 'bili-music-media' ||
-      state.generation !== generation || state.bvid !== current()?.bvid) return
-  if (state.kind === 'error') { $('player-status').textContent = '请点击内嵌播放器继续。'; return }
-  if (state.kind !== 'state') return
-  const firstReady = !media?.ready && state.ready
-  const firstPlay = (media?.paused ?? true) && !state.paused && !state.ended
-  media = state
-  if (firstReady) command('volume', chosenVolume)
-  if (state.mediaError) $('player-status').textContent = '此视频暂时无法在播放器中播放。'
-  else if (state.ready && !state.ended) $('player-status').textContent = state.paused ? '点击播放继续。' : ''
-  if (firstPlay) {
+window.addEventListener('listen1-error', event => { $('player-status').textContent = `播放失败：${event.detail}` })
+window.addEventListener('listen1-player', event => {
+  const { type, data } = event.detail
+  if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
+    pauseRecommendations()
+    const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
+    if (found >= 0) index = found
+    document.querySelectorAll('.track').forEach((row, position) => row.classList.toggle('is-current', visibleTracks()[position]?.bvid === current()?.bvid))
+    media = null
+    renderNowTrack(current())
+    $('source-link').href = videoPage(current()?.bvid || '')
+    prepareLyrics(current())
+    renderTransport()
+  }
+  if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
+    $('player-status').textContent = '此曲暂时无法播放，请重试或打开原视频。'
+  }
+  if (type !== 'BG_PLAYER:PLAY_STATE' && type !== 'BG_PLAYER:FRAME_UPDATE') return
+  const howl = player.currentHowl
+  media = { ready: howl?.state() === 'loaded', paused: !player.playing, ended: false,
+    currentTime: typeof howl?.seek() === 'number' ? howl.seek() : 0, duration: howl?.duration() || 0 }
+  if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing' && current()) {
+    $('player-status').textContent = ''
     const track = current()
-    if (library.history[0]?.bvid !== track.bvid) {
-      library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
-      changedLibrary(false)
-    }
+    library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
+    changedLibrary(false)
   }
   renderTransport()
-  updateLyrics(state.currentTime)
-  if (state.ended && !endHandled) { endHandled = true; advance(true) }
+  if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing') scheduleRecommendations()
+  loadLyrics()
+  updateLyrics(media.currentTime)
 })
+
+function recommendationsVisible() {
+  return tab === 'discover' && !query && !request && !document.hidden && !document.body.classList.contains('show-now-playing')
+}
+function pauseRecommendations() {
+  clearTimeout(recommendationTimer)
+  recommendationRequest?.abort()
+  recommendationRequest = null
+}
+let recommendationFiltered = [], recommendationFilterPool, recommendationFilterLibrary, recommendationFilterMetadata, recommendationFilterChange = -1
+function recommendationTracks() {
+  if (recommendationFilterPool !== recommendationPool || recommendationFilterLibrary !== library || recommendationFilterMetadata !== lyricCache || recommendationFilterChange !== changeNumber) {
+    recommendationFiltered = filterRecommendations(recommendationPool, library, lyricCache)
+    recommendationFilterPool = recommendationPool; recommendationFilterLibrary = library; recommendationFilterMetadata = lyricCache; recommendationFilterChange = changeNumber
+  }
+  return recommendationFiltered
+}
+function renderRecommendations() {
+  if (tab !== 'discover' || query) return
+  const seeds = recommendationSeeds(library)
+  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
+  const tracks = all.slice(start, start + 12)
+  $('recommendation-play').disabled = !tracks.length
+  $('recommendation-refresh').disabled = !seeds.length || (!!recommendationRequest && !all.length)
+  $('recommendation-status').textContent = !seeds.length ? '收藏歌曲、创建歌单或开始播放，让推荐更懂你。' : recommendationNote ||
+    (recommendationRequest ? '正在后台寻找相似歌曲…' : all.length ? '根据你的收藏、歌单和最近播放 · 为你发现新的声音' : '正在准备你的专属推荐…')
+  $('recommendation-list').replaceChildren(...tracks.map((track, position) => {
+    const item = node('li', 'recommendation-card')
+    const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
+    control.className = 'recommendation-cover'
+    const image = node('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.fetchPriority = 'low'; image.referrerPolicy = 'no-referrer'
+    image.src = track.cover?.replace(/@.*$/, '') + '@240w_240h_1c.webp'
+    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
+    control.setAttribute('aria-label', `播放推荐 ${track.title}`)
+    control.replaceChildren(image, playMark)
+    const title = button(track.title, () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
+    const seedTitle = lyricCache[track.recommendation?.bvid]?.title || track.recommendation?.title || ''
+    const reason = node('p', 'recommendation-reason', `源自${track.recommendation?.source || '曲库'} · ${seedTitle}`)
+    reason.title = reason.textContent
+    const actions = node('div', 'recommendation-card-actions')
+    actions.append(node('span', '', track.artist || 'Bilibili 音乐'), button('收藏推荐歌曲', () => {
+      if (!library.favorites.some(old => old.bvid === track.bvid)) library.favorites = [track, ...library.favorites].slice(0, 300)
+      changedLibrary()
+    }, 'heart'), button('推荐歌曲加入歌单', () => playlistDialog(track), 'plus'))
+    item.append(control, title, reason, actions)
+    return item
+  }))
+  if (!tracks.length) {
+    const empty = node('li', 'recommendation-empty', !seeds.length ? '你的下一首喜欢，从这里开始。' : recommendationRequest ? '正在挑选音乐，搜索和播放可照常使用。' : recommendationNote || '正在寻找没听过的歌曲。')
+    $('recommendation-list').append(empty)
+  }
+}
+function playRecommendations(tracks, position = 0) {
+  if (!tracks.length) return
+  pauseRecommendations()
+  queue = [...tracks]; index = -1
+  player.setNewPlaylist(queue.map(toListen1))
+  startTrack(position)
+}
+function scheduleRecommendations() {
+  clearTimeout(recommendationTimer)
+  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
+  const signature = librarySignature(library)
+  if (!signature || (signature === recommendationSignature && Date.now() - recommendationUpdated < 6 * 3600000 && recommendationTracks().length)) return
+  if (Date.now() - recommendationLastAttempt < 30000) {
+    recommendationTimer = setTimeout(scheduleRecommendations, 30100 - (Date.now() - recommendationLastAttempt))
+    return
+  }
+  recommendationTimer = setTimeout(() => void loadRecommendations(), 1500)
+}
+async function loadRecommendations() {
+  if (!recommendationsVisible() || $('keyword').value.trim() || (current() && !media?.ready)) return
+  const seeds = recommendationSeeds(library, recommendationSeedOffset)
+  if (!seeds.length) { renderRecommendations(); return }
+  const signature = librarySignature(library), controller = new AbortController()
+  const hadRecommendations = recommendationPool.length > 0
+  recommendationRequest = controller; recommendationLastAttempt = Date.now(); recommendationNote = ''
+  renderRecommendations()
+  const timer = setTimeout(() => controller.abort(), 10000)
+  try {
+    const found = await recommendationBatch(seeds, relatedMusic, { signal: controller.signal, onPartial: tracks => {
+      if (recommendationRequest !== controller || controller.signal.aborted || hadRecommendations) return
+      recommendationPool = tracks
+      renderRecommendations()
+    } })
+    if (recommendationRequest !== controller || controller.signal.aborted) return
+    recommendationPool = found.tracks.slice(0, 160); recommendationSignature = signature; recommendationUpdated = Date.now()
+    recommendationSeedOffset += seeds.length
+    recommendationNote = recommendationTracks().length ? (found.failed ? '已为你保留可用推荐，部分来源暂时未响应。' : '') : '这批曲目已经听过了，稍后再换一批试试。'
+    try { localStorage.setItem('bili-music-recommendations-v1', JSON.stringify({ signature, updated: recommendationUpdated, tracks: recommendationPool })) } catch { /* Continue with the in-memory cache. */ }
+  } catch (error) {
+    if (recommendationRequest === controller) recommendationNote = controller.signal.aborted ? '推荐加载超时，可点击换一批重试。' : error.message
+  } finally {
+    clearTimeout(timer)
+    if (recommendationRequest === controller) { recommendationRequest = null; renderRecommendations() }
+  }
+}
+$('recommendation-play').onclick = () => {
+  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
+  playRecommendations(all.slice(start, start + 12))
+}
+$('recommendation-refresh').onclick = () => {
+  const tracks = recommendationTracks()
+  recommendationPage++
+  if (tracks.length && recommendationPage * 12 < tracks.length) { renderRecommendations(); return }
+  recommendationPage = 0
+  renderRecommendations()
+  if (Date.now() - recommendationLastAttempt >= 30000 && recommendationsVisible()) { pauseRecommendations(); void loadRecommendations() }
+}
+$('keyword').addEventListener('input', () => { pauseRecommendations(); if (!$('keyword').value.trim()) scheduleRecommendations() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseRecommendations(); else scheduleRecommendations() })
+window.addEventListener('online', scheduleRecommendations)
 
 function playlistDialog(track = null) {
   targetTrack = track
@@ -274,10 +526,16 @@ function changedLibrary(render = true) {
   persist()
   if (render || tab === 'history') renderCollection()
   queueSync()
+  renderRecommendations()
+  scheduleRecommendations()
 }
 
+$('search-back').onclick = () => chooseTab('discover')
 $('search-form').onsubmit = event => { event.preventDefault(); void runSearch($('keyword').value) }
-$('suggestions').onclick = event => { if (event.target.dataset.query) void runSearch(event.target.dataset.query) }
+$('discovery').onclick = event => {
+  const target = event.target.closest('[data-query]')
+  if (target) void runSearch(target.dataset.query)
+}
 $('more').onclick = () => runSearch(query, page + 1)
 for (const tabButton of document.querySelectorAll('[data-tab]')) tabButton.onclick = () => chooseTab(tabButton.dataset.tab)
 $('playlist-new').onclick = () => playlistDialog()
@@ -304,15 +562,15 @@ $('playlist-form').onsubmit = event => {
 for (const close of document.querySelectorAll('[data-close]')) close.onclick = () => $(close.dataset.close).close()
 $('previous').innerHTML = icon('previous')
 $('next').innerHTML = icon('next')
-$('previous').onclick = () => startTrack(previousTracks.pop() ?? Math.max(0, index - 1), false)
-$('next').onclick = () => advance(false)
+$('previous').onclick = () => player.skip('prev')
+$('next').onclick = () => player.skip('next')
 $('play').onclick = () => {
-  if (media?.ended) { command('seek', 0); endHandled = false }
   command(media?.paused ? 'play' : 'pause')
 }
 $('mode').onclick = () => {
   mode = modes[(modes.indexOf(mode) + 1) % modes.length]
   localStorage.setItem('bili-music-mode', mode)
+  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   renderTransport()
 }
 $('seek').oninput = () => { seeking = true; $('elapsed').textContent = formatTime(Number($('seek').value)) }
@@ -324,8 +582,9 @@ $('volume').oninput = () => {
   command('volume', chosenVolume)
 }
 $('now-jump').onclick = () => {
-  if (current()) $('now-playing').scrollIntoView({ block: 'start' })
-  else { chooseTab('discover'); $('keyword').focus() }
+  if (current()) {
+    setNowOpen(true)
+  } else { chooseTab('discover'); $('keyword').focus() }
 }
 $('queue-open').onclick = () => {
   $('queue-list').replaceChildren(...queue.map((track, position) => {
@@ -345,24 +604,6 @@ $('source-link').onclick = async event => {
   try { await openUrl(videoPage(current().bvid)) }
   catch { $('player-status').textContent = '系统无法打开原视频链接。' }
 }
-$('lyric-pick').onclick = () => $('lyric-input').click()
-$('lyric-input').onchange = async () => {
-  const selected = $('lyric-input')
-  const file = selected.files[0]
-  const bvid = current()?.bvid
-  selected.value = ''
-  if (!file || !bvid) return
-  if (file.size > 64_000) { $('player-status').textContent = '歌词文件太大，最多 64 KB。'; return }
-  try {
-    const lines = parseLyrics(await file.text())
-    if (!lines.length || lines.length > 500) { $('player-status').textContent = '歌词需要 1–500 条有效的 LRC 时间标签。'; return }
-    const updated = { ...lyricsByVideo, [bvid]: lines }
-    localStorage.setItem('bili-music-lyrics', JSON.stringify(updated))
-    lyricsByVideo = updated
-    if (current()?.bvid === bvid) { renderLyrics(); updateLyrics(media?.currentTime || 0) }
-  } catch { $('player-status').textContent = '无法读取或保存歌词文件。' }
-}
-
 const syncUrl = 'https://bili-music-sync.plaud-academy.workers.dev/api/library'
 let key = localStorage.getItem('bili-music-sync-key') || ''
 let syncing = false
@@ -376,7 +617,7 @@ function setConflict(snapshot) {
 }
 function setSyncStatus(message) {
   $('sync-status').textContent = message
-  $('sync-open').textContent = conflict ? '处理同步冲突' : '双端同步'
+  $('sync-open').querySelector('span:last-child').textContent = conflict ? '处理同步冲突' : '双端同步'
 }
 function queueSync() {
   if (!key || conflict) return
@@ -390,6 +631,7 @@ function applyCloud(snapshot, keepBackup = false) {
   dirty = false
   persist()
   renderCollection()
+  scheduleRecommendations()
 }
 async function syncLibrary() {
   if (!key || syncing || conflict) return
@@ -399,9 +641,11 @@ async function syncLibrary() {
   const method = dirty ? 'PUT' : 'GET'
   const changesAtStart = changeNumber
   setSyncStatus('正在同步…')
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 12000)
   try {
     const headers = { Authorization: `Bearer ${activeKey}` }
-    const options = { method, headers, signal: AbortSignal.timeout(12000) }
+    const options = { method, headers, signal: controller.signal }
     if (method === 'PUT') {
       headers['Content-Type'] = 'application/json'
       options.body = JSON.stringify({ revision, library })
@@ -432,6 +676,7 @@ async function syncLibrary() {
   } catch (error) {
     if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。')
   } finally {
+    clearTimeout(timeout)
     syncing = false
     if (key && key !== activeKey) queueSync()
   }
@@ -478,6 +723,8 @@ $('sync-local').onclick = () => {
 window.addEventListener('online', () => void syncLibrary())
 window.addEventListener('focus', () => void syncLibrary())
 setInterval(() => { if (!document.hidden) void syncLibrary() }, 30000)
+for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon)
 renderCollection()
 renderTransport()
+scheduleRecommendations()
 void syncLibrary()

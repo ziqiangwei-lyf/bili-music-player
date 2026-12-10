@@ -1,3 +1,5 @@
+mod stream;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -7,10 +9,12 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![stream::listen1_stream])
         .setup(|app| {
+            use tauri::Manager;
+            app.manage(stream::AudioTransport::start()?);
             let window = &app.config().app.windows[0];
             tauri::WebviewWindowBuilder::from_config(app, window)?
-                .initialization_script_for_all_frames(include_str!("../../src/player-bridge.js"))
                 .build()?;
             Ok(())
         })

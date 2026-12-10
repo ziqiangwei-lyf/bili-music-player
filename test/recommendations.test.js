@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from '../src/recommendations.js'
+const track=(n,title,extra={})=>({bvid:'BV'+String(n).padStart(10,'0'),title,artist:'音乐作者'+n,...extra})
+const favorite=track(1,'《晴天》-周杰伦'), inList=track(2,'《千本桜》-初音ミク'), recent=track(3,'《稻香》-周杰伦')
+const library={favorites:[favorite],playlists:[{name:'私人歌单',tracks:[inList]}],history:[recent]}
+test('uses all three library sources and rotates the seed pool without sending playlist names',()=>{
+ const seeds=recommendationSeeds(library)
+ assert.deepEqual(seeds.map(seed=>seed.reason),['收藏','歌单','最近播放'])
+ assert.equal(recommendationSeeds({...library,favorites:[favorite,inList]}).find(seed=>seed.track.bvid===inList.bvid).weight,8)
+ assert.ok(!librarySignature(library).includes('私人歌单'))
+ assert.equal(recommendationSeeds({favorites:[],playlists:[],history:[]}).length,0)
+})
+test('filters library tracks, alternate copies, unrelated videos and repeated songs while keeping different songs',()=>{
+ const candidates=[favorite,track(4,'【4K修复】周杰伦 - 晴天MV 2160P修复版'),track(5,'《千本桜》翻唱'),track(6,'《花海》-周杰伦'),track(7,'《花海》无损音质'),track(8,'晴天之外'),track(9,'游戏直播',{category:'网络游戏'}),track(10,'音乐教程'),track(11,'音乐合集',{seconds:7200}),track(12,'《青花瓷》-周杰伦')]
+ assert.deepEqual(filterRecommendations(candidates,library).map(t=>t.bvid),[6,8,12].map(n=>track(n,'').bvid))
+ const reversed={favorites:[track(30,'周杰伦 - 晴天')],playlists:[],history:[]}
+ assert.equal(filterRecommendations([track(31,'晴天 - 周杰伦')],reversed).length,0)
+})
+test('isolates background cancellation and never starts the next request after foreground interruption',async()=>{
+ const controller=new AbortController();let calls=0
+ const pending=recommendationBatch(recommendationSeeds(library),async(_id,{signal})=>{calls++;return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('cancelled')),{once:true}))},{signal:controller.signal})
+ controller.abort(); await assert.rejects(pending,/cancelled/); assert.equal(calls,1)
+})
+test('loads serially, interleaves sources and preserves partial results after one source fails',async()=>{
+ let active=0,max=0,updates=0
+ const result=await recommendationBatch(recommendationSeeds(library),async(id)=>{active++;max=Math.max(max,active);await Promise.resolve();active--;if(id===inList.bvid)throw new Error('offline');return [track(Number(id.slice(2))+20,'new')]},{onPartial:()=>updates++})
+ assert.equal(max,1);assert.equal(result.failed,1);assert.equal(updates,2)
+ assert.deepEqual(result.tracks.map(t=>t.recommendation.source),['收藏','最近播放'])
+})

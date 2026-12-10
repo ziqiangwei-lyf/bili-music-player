@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseSearchResults } from '../src/bilibili.js'
 import { lyricIndex, nextTrack, parseLyrics } from '../src/playback.js'
-
-test('reads video result fields without executing the search page', () => {
-  const html = '<script>window.__pinia=(function(a){ throw Error("must not execute"); return {searchTypeResponse:{searchTypeResponse:{numPages:3,result:[{bvid:a,title:"<em>Music</em>",author:"UP",duration:"3:00",pic:"//i0.hdslb.com/a.jpg"}]}}}}("BV1B7411m7LV"))</script>'
-  assert.deepEqual(parseSearchResults(html), { pages: 3, tracks: [{
-    bvid: 'BV1B7411m7LV', title: 'Music', artist: 'UP', duration: '3:00', cover: 'https://i0.hdslb.com/a.jpg'
-  }] })
-  assert.throws(() => parseSearchResults('<html>blocked</html>'), /未返回/)
-})
 
 test('advances on end, stops at queue end, loops or shuffles without repeating the current track', () => {
   const queue = ['a', 'b', 'c']
