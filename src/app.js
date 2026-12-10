@@ -3,6 +3,7 @@ import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricIndex } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
+import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
@@ -194,6 +195,10 @@ function command(kind, value) {
   if (kind === 'seek') player.seekTime(value)
   if (kind === 'volume') player.volume = value
 }
+function seekTo(seconds) {
+  command('seek', seconds)
+  if (media?.ready) { media.currentTime = seconds; renderTransport(); updateLyrics(seconds, true) }
+}
 function formatTime(seconds) {
   const secs = Math.floor(seconds || 0)
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
@@ -273,16 +278,24 @@ async function loadLyrics(force = false) {
 }
 function renderLyrics() {
   const lines = lyricEntry?.lines || []
+  const preserveJapanese = hasJapaneseLyrics(lyricEntry)
   activeLyric = -1
   $('lyric-retry').hidden = !!lyricRequest || !current()
   $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
   $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
     `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist}${lines.length ? '' : ' · 暂无此版本的逐行时间轴'}` : lyricMessage
+  if (lyricEntry && !preserveJapanese && (lines.length || lyricEntry.plain) && !simplifiedLyricsReady()) {
+    $('lyrics').replaceChildren(node('p', 'muted lyric-empty', '正在整理歌词…'))
+    void prepareSimplifiedLyrics().then(() => { renderLyrics(); updateLyrics(media?.currentTime || 0, true) })
+    return
+  }
   $('lyrics').replaceChildren(...(lines.length ? lines.map(line => {
-    const item = button(line.text || '♪', () => { command('seek', line.at); lyricScrollUntil = 0; updateLyrics(line.at, true) })
-    item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${line.text}`)
+    const text = displayLyricText(line.text, preserveJapanese)
+    if (!text) { const gap = node('span', 'lyric-gap'); gap.setAttribute('aria-hidden', 'true'); return gap }
+    const item = button(text, () => { lyricScrollUntil = 0; seekTo(line.at) })
+    item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${text}`)
     return item
-  }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', text)) :
+  }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', displayLyricText(text, preserveJapanese))) :
     [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
   $('lyrics').scrollTop = 0
 }
@@ -292,8 +305,10 @@ function updateLyrics(seconds, force = false) {
   if (next !== activeLyric) {
     $('lyrics').children[activeLyric]?.classList.remove('active')
     $('lyrics').children[activeLyric]?.removeAttribute('aria-current')
-    $('lyrics').children[next]?.classList.add('active')
-    $('lyrics').children[next]?.setAttribute('aria-current', 'true')
+    if ($('lyrics').children[next]?.matches('button.lyric-line')) {
+      $('lyrics').children[next].classList.add('active')
+      $('lyrics').children[next].setAttribute('aria-current', 'true')
+    }
   } else if (!force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
   if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
@@ -727,7 +742,7 @@ $('mode').onclick = () => {
   renderTransport()
 }
 $('seek').oninput = () => { seeking = true; $('elapsed').textContent = formatTime(Number($('seek').value)) }
-$('seek').onchange = () => { seeking = false; command('seek', Number($('seek').value)) }
+$('seek').onchange = () => { seeking = false; seekTo(Number($('seek').value)) }
 $('volume').value = chosenVolume
 $('volume').oninput = () => {
   chosenVolume = Number($('volume').value)
