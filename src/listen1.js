@@ -89,5 +89,8 @@ export function toListen1(track) {
   return { ...track, id: track.id || 'bitrack_v_' + track.bvid, img_url: track.img_url || track.cover,
     source: 'bilibili', source_url: track.source_url || 'https://www.bilibili.com/video/' + track.bvid }
 }
+export function coverUrl(value) {
+  return typeof value === 'string' ? value.replace(/^http:\/\//i, 'https://') : ''
+}
 export const player = window.threadPlayer
 player.setMode('front')

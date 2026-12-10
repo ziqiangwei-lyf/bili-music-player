@@ -90,3 +90,13 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 }
 
 @media(min-width:761px){.hero{min-height:180px}.hero-copy{padding:20px 24px}.hero h2 br{display:none}}
+
+/* The persistent side panel is for following lyrics; the full player keeps its cover view. */
+@media(min-width:761px){
+  body:not(.show-now-playing) .now{display:flex;flex-direction:column;overflow:hidden}
+  body:not(.show-now-playing) .now .cover-pane,
+  body:not(.show-now-playing) .now .player-status,
+  body:not(.show-now-playing) .now #source-link{display:none}
+  body:not(.show-now-playing) .now .lyrics{display:flex;flex:1;flex-direction:column;min-height:0;margin-top:0}
+  body:not(.show-now-playing) .now .lyrics #lyrics{flex:1;min-height:0;max-height:none;padding-block:90px}
+}

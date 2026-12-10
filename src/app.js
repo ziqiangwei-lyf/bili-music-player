@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
-import { searchMusic, relatedMusic, toListen1, player } from './listen1.js'
+import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricIndex } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
@@ -130,7 +130,7 @@ function renderCollection() {
     const item = node('li', 'track')
     const art = track.cover ? node('img') : node('span', 'art-placeholder')
     if (track.cover) {
-      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = track.cover
+      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = coverUrl(track.cover)
       art.onerror = () => art.replaceWith(node('span', 'art-placeholder'))
     }
     const name = button(`播放：${track.title}`, () => {
@@ -302,7 +302,7 @@ function renderNowTrack(track) {
     const image = $(id)
     image.referrerPolicy = 'no-referrer'
     image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
-    image.src = track.cover || '/cover-placeholder.svg'
+    image.src = coverUrl(track.cover) || '/cover-placeholder.svg'
   }
   $('now-cover').alt = track.title + ' 封面'
 }
@@ -423,8 +423,12 @@ function renderRecommendations() {
     const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
     control.className = 'recommendation-cover'
     const image = node('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.fetchPriority = 'low'; image.referrerPolicy = 'no-referrer'
-    image.src = track.cover?.replace(/@.*$/, '') + '@240w_240h_1c.webp'
-    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    const originalCover = coverUrl(track.cover)?.replace(/@.*$/, '')
+    image.src = originalCover ? originalCover + '@240w_240h_1c.webp' : '/cover-placeholder.svg'
+    image.onerror = () => {
+      if (originalCover && image.src !== originalCover) image.src = originalCover
+      else { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    }
     const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
     control.setAttribute('aria-label', `播放推荐 ${track.title}`)
     control.replaceChildren(image, playMark)
