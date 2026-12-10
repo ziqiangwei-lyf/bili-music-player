@@ -7,14 +7,28 @@ window.listen1Api = async input => {
   const url = new URL(input)
   url.protocol = 'https:'
   const signal = url.pathname.includes('/search/') ? activeSignal : undefined
-  try {
-  const response = native ? await (await import('@tauri-apps/plugin-http')).fetch(url.href, { headers: apiHeaders, signal }) :
-    await fetch('/__listen1-api?url=' + encodeURIComponent(url.href), { signal })
+  try { return await requestBilibili(url.href, signal) }
+  catch (error) { error.listen1Url = url.href; throw error }
+}
+async function requestBilibili(url, signal) {
+  const response = native ? await (await import('@tauri-apps/plugin-http')).fetch(url, { headers: apiHeaders, signal }) :
+    await fetch('/__listen1-api?url=' + encodeURIComponent(url), { signal })
   if (!response.ok) throw new Error(`Bilibili HTTP ${response.status}`)
   const data = await response.json()
   if (data.code !== 0 || !data.data) throw new Error(data.message || `Bilibili ${data.code}`)
   return { data }
-  } catch (error) { error.listen1Url = url.href; throw error }
+}
+// Related-video requests have their own signal/error path, independent of the original search adapter.
+export async function relatedMusic(bvid, { signal } = {}) {
+  if (!/^BV[\da-zA-Z]{10}$/.test(bvid)) throw new Error('Invalid video')
+  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/archive/related?' + new URLSearchParams({ bvid }), signal)
+  if (!Array.isArray(data.data)) throw new Error('Invalid recommendations')
+  return data.data.slice(0, 40).filter(item => item.bvid && item.title && item.pic && item.owner).map(item => {
+    const track = window.listen1Bilibili.bi_convert_song2({ ...item, author: item.owner.name || '', mid: item.owner.mid })
+    const seconds = Number(item.duration) || 0
+    return { ...track, bvid: item.bvid, cover: track.img_url, seconds, category: item.tname || item.tnamev2 || '',
+      duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '' }
+  })
 }
 window.listen1Bootstrap = (track, success, failure) => {
   // The original provider starts a second asynchronous request without returning it.

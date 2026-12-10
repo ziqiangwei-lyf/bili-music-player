@@ -1,8 +1,9 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
-import { searchMusic, toListen1, player } from './listen1.js'
+import { searchMusic, relatedMusic, toListen1, player } from './listen1.js'
 import { lyricIndex } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
+import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
@@ -29,6 +30,11 @@ let media = null, activeLyric = -1, seeking = false
 const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
 let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
+const recommendationCache = readStorage('bili-music-recommendations-v1', {})
+let recommendationPool = Array.isArray(recommendationCache.tracks) ? recommendationCache.tracks.slice(0, 160) : []
+let recommendationSignature = recommendationCache.signature || '', recommendationUpdated = recommendationCache.updated || 0
+let recommendationRequest = null, recommendationTimer, recommendationPage = 0, recommendationSeedOffset = 0
+let recommendationLastAttempt = 0, recommendationNote = ''
 let chosenVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 const current = () => queue[index]
 const icons = {
@@ -81,6 +87,7 @@ function chooseTab(key, keepSearch = false) {
     else nav.removeAttribute('aria-current')
   }
   renderCollection()
+  scheduleRecommendations()
 }
 function visibleTracks() {
   if (tab === 'discover') return results
@@ -88,6 +95,7 @@ function visibleTracks() {
   return library.playlists.find(list => list.id === selectedPlaylist)?.tracks ?? []
 }
 function renderCollection() {
+  renderRecommendations()
   const searching = tab === 'discover' && !!query
   $('discovery').hidden = tab !== 'discover' || searching
   $('search-back').hidden = !searching
@@ -154,6 +162,7 @@ function renderCollection() {
 }
 
 async function runSearch(value, nextPage = 1) {
+  pauseRecommendations()
   request?.abort()
   const controller = new AbortController()
   request = controller
@@ -299,6 +308,7 @@ function renderNowTrack(track) {
 }
 const mobileLayout = matchMedia('(max-width: 760px)')
 function setNowOpen(open, updateHistory = true) {
+  if (open) pauseRecommendations()
   document.body.classList.toggle('show-now-playing', open)
   $('main-content').inert = open
   document.querySelector('.rail').inert = open
@@ -309,6 +319,8 @@ function setNowOpen(open, updateHistory = true) {
   } else {
     if (updateHistory && history.state?.musicPlayer) history.back()
     $('now-jump').focus()
+    renderRecommendations()
+    scheduleRecommendations()
   }
 }
 $('now-close').onclick = () => setNowOpen(false)
@@ -337,6 +349,7 @@ function startTrack(nextIndex) {
   index = nextIndex
   media = null
   const track = current()
+  pauseRecommendations()
   $('now-playing').classList.add('has-track')
   renderNowTrack(track)
   $('source-link').href = videoPage(track.bvid)
@@ -351,6 +364,7 @@ window.addEventListener('listen1-error', event => { $('player-status').textConte
 window.addEventListener('listen1-player', event => {
   const { type, data } = event.detail
   if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
+    pauseRecommendations()
     const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
     if (found >= 0) index = found
     document.querySelectorAll('.track').forEach((row, position) => row.classList.toggle('is-current', visibleTracks()[position]?.bvid === current()?.bvid))
@@ -374,9 +388,123 @@ window.addEventListener('listen1-player', event => {
     changedLibrary(false)
   }
   renderTransport()
+  if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing') scheduleRecommendations()
   loadLyrics()
   updateLyrics(media.currentTime)
 })
+
+function recommendationsVisible() {
+  return tab === 'discover' && !query && !request && !document.hidden && !document.body.classList.contains('show-now-playing')
+}
+function pauseRecommendations() {
+  clearTimeout(recommendationTimer)
+  recommendationRequest?.abort()
+  recommendationRequest = null
+}
+let recommendationFiltered = [], recommendationFilterPool, recommendationFilterLibrary, recommendationFilterMetadata, recommendationFilterChange = -1
+function recommendationTracks() {
+  if (recommendationFilterPool !== recommendationPool || recommendationFilterLibrary !== library || recommendationFilterMetadata !== lyricCache || recommendationFilterChange !== changeNumber) {
+    recommendationFiltered = filterRecommendations(recommendationPool, library, lyricCache)
+    recommendationFilterPool = recommendationPool; recommendationFilterLibrary = library; recommendationFilterMetadata = lyricCache; recommendationFilterChange = changeNumber
+  }
+  return recommendationFiltered
+}
+function renderRecommendations() {
+  if (tab !== 'discover' || query) return
+  const seeds = recommendationSeeds(library)
+  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
+  const tracks = all.slice(start, start + 12)
+  $('recommendation-play').disabled = !tracks.length
+  $('recommendation-refresh').disabled = !seeds.length || (!!recommendationRequest && !all.length)
+  $('recommendation-status').textContent = !seeds.length ? '收藏歌曲、创建歌单或开始播放，让推荐更懂你。' : recommendationNote ||
+    (recommendationRequest ? '正在后台寻找相似歌曲…' : all.length ? '根据你的收藏、歌单和最近播放 · 为你发现新的声音' : '正在准备你的专属推荐…')
+  $('recommendation-list').replaceChildren(...tracks.map((track, position) => {
+    const item = node('li', 'recommendation-card')
+    const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
+    control.className = 'recommendation-cover'
+    const image = node('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.fetchPriority = 'low'; image.referrerPolicy = 'no-referrer'
+    image.src = track.cover?.replace(/@.*$/, '') + '@240w_240h_1c.webp'
+    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
+    control.setAttribute('aria-label', `播放推荐 ${track.title}`)
+    control.replaceChildren(image, playMark)
+    const title = button(track.title, () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
+    const seedTitle = lyricCache[track.recommendation?.bvid]?.title || track.recommendation?.title || ''
+    const reason = node('p', 'recommendation-reason', `源自${track.recommendation?.source || '曲库'} · ${seedTitle}`)
+    reason.title = reason.textContent
+    const actions = node('div', 'recommendation-card-actions')
+    actions.append(node('span', '', track.artist || 'Bilibili 音乐'), button('收藏推荐歌曲', () => {
+      if (!library.favorites.some(old => old.bvid === track.bvid)) library.favorites = [track, ...library.favorites].slice(0, 300)
+      changedLibrary()
+    }, 'heart'), button('推荐歌曲加入歌单', () => playlistDialog(track), 'plus'))
+    item.append(control, title, reason, actions)
+    return item
+  }))
+  if (!tracks.length) {
+    const empty = node('li', 'recommendation-empty', !seeds.length ? '你的下一首喜欢，从这里开始。' : recommendationRequest ? '正在挑选音乐，搜索和播放可照常使用。' : recommendationNote || '正在寻找没听过的歌曲。')
+    $('recommendation-list').append(empty)
+  }
+}
+function playRecommendations(tracks, position = 0) {
+  if (!tracks.length) return
+  pauseRecommendations()
+  queue = [...tracks]; index = -1
+  player.setNewPlaylist(queue.map(toListen1))
+  startTrack(position)
+}
+function scheduleRecommendations() {
+  clearTimeout(recommendationTimer)
+  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
+  const signature = librarySignature(library)
+  if (!signature || (signature === recommendationSignature && Date.now() - recommendationUpdated < 6 * 3600000 && recommendationTracks().length)) return
+  if (Date.now() - recommendationLastAttempt < 30000) {
+    recommendationTimer = setTimeout(scheduleRecommendations, 30100 - (Date.now() - recommendationLastAttempt))
+    return
+  }
+  recommendationTimer = setTimeout(() => void loadRecommendations(), 1500)
+}
+async function loadRecommendations() {
+  if (!recommendationsVisible() || $('keyword').value.trim() || (current() && !media?.ready)) return
+  const seeds = recommendationSeeds(library, recommendationSeedOffset)
+  if (!seeds.length) { renderRecommendations(); return }
+  const signature = librarySignature(library), controller = new AbortController()
+  const hadRecommendations = recommendationPool.length > 0
+  recommendationRequest = controller; recommendationLastAttempt = Date.now(); recommendationNote = ''
+  renderRecommendations()
+  const timer = setTimeout(() => controller.abort(), 10000)
+  try {
+    const found = await recommendationBatch(seeds, relatedMusic, { signal: controller.signal, onPartial: tracks => {
+      if (recommendationRequest !== controller || controller.signal.aborted || hadRecommendations) return
+      recommendationPool = tracks
+      renderRecommendations()
+    } })
+    if (recommendationRequest !== controller || controller.signal.aborted) return
+    recommendationPool = found.tracks.slice(0, 160); recommendationSignature = signature; recommendationUpdated = Date.now()
+    recommendationSeedOffset += seeds.length
+    recommendationNote = recommendationTracks().length ? (found.failed ? '已为你保留可用推荐，部分来源暂时未响应。' : '') : '这批曲目已经听过了，稍后再换一批试试。'
+    try { localStorage.setItem('bili-music-recommendations-v1', JSON.stringify({ signature, updated: recommendationUpdated, tracks: recommendationPool })) } catch { /* Continue with the in-memory cache. */ }
+  } catch (error) {
+    if (recommendationRequest === controller) recommendationNote = controller.signal.aborted ? '推荐加载超时，可点击换一批重试。' : error.message
+  } finally {
+    clearTimeout(timer)
+    if (recommendationRequest === controller) { recommendationRequest = null; renderRecommendations() }
+  }
+}
+$('recommendation-play').onclick = () => {
+  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
+  playRecommendations(all.slice(start, start + 12))
+}
+$('recommendation-refresh').onclick = () => {
+  const tracks = recommendationTracks()
+  recommendationPage++
+  if (tracks.length && recommendationPage * 12 < tracks.length) { renderRecommendations(); return }
+  recommendationPage = 0
+  renderRecommendations()
+  if (Date.now() - recommendationLastAttempt >= 30000 && recommendationsVisible()) { pauseRecommendations(); void loadRecommendations() }
+}
+$('keyword').addEventListener('input', () => { pauseRecommendations(); if (!$('keyword').value.trim()) scheduleRecommendations() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseRecommendations(); else scheduleRecommendations() })
+window.addEventListener('online', scheduleRecommendations)
 
 function playlistDialog(track = null) {
   targetTrack = track
@@ -398,6 +526,8 @@ function changedLibrary(render = true) {
   persist()
   if (render || tab === 'history') renderCollection()
   queueSync()
+  renderRecommendations()
+  scheduleRecommendations()
 }
 
 $('search-back').onclick = () => chooseTab('discover')
@@ -501,6 +631,7 @@ function applyCloud(snapshot, keepBackup = false) {
   dirty = false
   persist()
   renderCollection()
+  scheduleRecommendations()
 }
 async function syncLibrary() {
   if (!key || syncing || conflict) return
@@ -595,4 +726,5 @@ setInterval(() => { if (!document.hidden) void syncLibrary() }, 30000)
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon)
 renderCollection()
 renderTransport()
+scheduleRecommendations()
 void syncLibrary()

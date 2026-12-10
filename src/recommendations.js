@@ -1,0 +1,100 @@
+import { songHints, fold } from './lyrics.js'
+
+function identity(track, metadata = {}) {
+  const hints = songHints(track)
+  const clean = (hints.titles.at(-1) || track.title || '').replace(/\([^)]*\)|（[^）]*）/g, '')
+  const tokens = clean.split(/[-—–|｜丨]+/).map(fold).filter(Boolean)
+  const quoted = String(track.title || '').normalize('NFKC').match(/[《「『]([^》」』]{2,35})[》」』]/)?.[1]
+  const beforeMV = String(track.title || '').normalize('NFKC').match(/[-—–]\s*([^—|《》]{2,40}?)\s*MV/i)?.[1]
+  return { key: tokens.sort().join(':'), tokens, song: fold(metadata[track.bvid]?.title || quoted || beforeMV || '') }
+}
+export function recommendationSeeds(library, offset = 0) {
+  const all = new Map()
+  const add = (track, weight, source) => {
+    if (!/^BV[\da-zA-Z]{10}$/.test(track?.bvid || '')) return
+    const entry = all.get(track.bvid) || { track, weight: 0, sources: [] }
+    entry.weight += weight
+    if (!entry.sources.includes(source)) entry.sources.push(source)
+    all.set(track.bvid, entry)
+  }
+  library.favorites.forEach(track => add(track, 5, '收藏'))
+  library.playlists.forEach(list => list.tracks.forEach(track => add(track, 3, '歌单')))
+  library.history.slice(0, 30).forEach((track, index) => add(track, 3 - index / 30, '最近播放'))
+  const ranked = [...all.values()].sort((a,b) => b.weight - a.weight)
+  const rotated = ranked.length ? [...ranked.slice(offset % ranked.length), ...ranked.slice(0, offset % ranked.length)] : []
+  const selected = []
+  const alreadySelected = seed => selected.some(old => {
+    if (old.track.bvid === seed.track.bvid) return true
+    const a = identity(old.track), b = identity(seed.track)
+    return a.key === b.key || (a.song && (a.song === b.song || b.tokens.includes(a.song))) || (b.song && a.tokens.includes(b.song))
+  })
+  for (const source of ['收藏', '歌单', '最近播放']) {
+    const candidate = rotated.find(seed => seed.sources.includes(source) && !alreadySelected(seed))
+    if (candidate) selected.push({ ...candidate, reason: source })
+  }
+  for (const seed of rotated) {
+    if (selected.length >= 4) break
+    if (!alreadySelected(seed)) selected.push({ ...seed, reason: seed.sources[0] })
+  }
+  return selected
+}
+export function librarySignature(library) {
+  // Only the bounded seed profile controls network refresh; all tracks still participate in exclusion.
+  return recommendationSeeds(library).map(seed => `${seed.track.bvid}:${seed.reason}:${seed.weight.toFixed(2)}`).join('|')
+}
+export function filterRecommendations(candidates, library, metadata = {}, limit = 60) {
+  const videos = new Set(), keys = new Set(), songs = new Set(), tokens = new Set()
+  const add = track => {
+    videos.add(track.bvid)
+    const item = identity(track, metadata)
+    if (item.key) keys.add(item.key)
+    if (item.song) songs.add(item.song)
+    item.tokens.forEach(token => tokens.add(token))
+  }
+  for (const track of [...library.favorites, ...library.playlists.flatMap(list => list.tracks), ...library.history]) add(track)
+  const result = [], owners = new Map()
+  for (const track of candidates) {
+    if (!/^BV[\da-zA-Z]{10}$/.test(track?.bvid || '') || !track.title || videos.has(track.bvid)) continue
+    const item = identity(track, metadata)
+    if (keys.has(item.key) || (item.song && (songs.has(item.song) || tokens.has(item.song))) || item.tokens.some(token => songs.has(token))) continue
+    if (track.category && !/音乐|MV|翻唱|演奏|VOCALOID|UTAU|原创|电音|人力/i.test(track.category)) continue
+    if (/教程|教学|解说|测评|reaction|采访|盘点/i.test(track.title)) continue
+    const seconds = Number(track.seconds)
+    if (seconds && (seconds < 45 || seconds > 900)) continue
+    // Keep one uploader from occupying the entire first page.
+    if ((owners.get(track.artist) || 0) >= 4) continue
+    owners.set(track.artist, (owners.get(track.artist) || 0) + 1)
+    result.push(track); add(track)
+    if (result.length >= limit) break
+  }
+  return result
+}
+export function interleaveRecommendations(groups) {
+  const result = []
+  for (let index = 0; index < Math.max(0, ...groups.map(group => group.tracks.length)); index++) {
+    for (const group of groups) {
+      const track = group.tracks[index]
+      if (track) result.push({ ...track, recommendation: { source: group.seed.reason, title: group.seed.track.title, bvid: group.seed.track.bvid } })
+    }
+  }
+  return result
+}
+
+export async function recommendationBatch(seeds, fetchRelated, { signal, onPartial = () => {} } = {}) {
+  const groups = []
+  let failed = 0
+  for (const seed of seeds) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    try {
+      const tracks = await fetchRelated(seed.track.bvid, { signal })
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      groups.push({ seed, tracks })
+      onPartial(interleaveRecommendations(groups))
+    } catch (error) {
+      if (signal?.aborted) throw error
+      failed++
+    }
+  }
+  if (!groups.length && failed) throw new Error('推荐暂时无法加载，请稍后重试')
+  return { tracks: interleaveRecommendations(groups), failed }
+}

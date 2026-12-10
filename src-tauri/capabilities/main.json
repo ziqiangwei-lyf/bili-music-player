@@ -22,6 +22,9 @@
         },
         {
           "url": "https://lrclib.net/api/search*"
+        },
+        {
+          "url": "https://api.bilibili.com/x/web-interface/archive/related*"
         }
       ]
     },

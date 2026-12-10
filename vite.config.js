@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises'
 const mediaAllowed = url => url.protocol === 'https:' && !url.username && !url.password && !url.port &&
   ['bilivideo.com', 'bilivideo.cn', 'akamaized.net'].some(host => url.hostname.endsWith('.' + host))
 const apiAllowed = url => url.origin === 'https://api.bilibili.com' &&
-  ['/x/web-interface/search/type', '/x/web-interface/view', '/x/player/playurl'].includes(url.pathname)
+  ['/x/web-interface/search/type', '/x/web-interface/view', '/x/player/playurl', '/x/web-interface/archive/related'].includes(url.pathname)
 export default defineConfig({
   plugins: [{ name: 'listen1-dev-transport', configureServer(server) {
     for (const [path, allowed] of [['/__listen1-api', apiAllowed], ['/__listen1-media', mediaAllowed]]) {
