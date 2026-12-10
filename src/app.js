@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
-import { searchMusic, relatedMusic, toListen1, player } from './listen1.js'
+import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricIndex } from './playback.js'
 import { createLyricsLookup } from './lyrics.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
@@ -130,7 +130,7 @@ function renderCollection() {
     const item = node('li', 'track')
     const art = track.cover ? node('img') : node('span', 'art-placeholder')
     if (track.cover) {
-      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = track.cover
+      art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = coverUrl(track.cover)
       art.onerror = () => art.replaceWith(node('span', 'art-placeholder'))
     }
     const name = button(`播放：${track.title}`, () => {
@@ -144,11 +144,7 @@ function renderCollection() {
     name.setAttribute('aria-label', `播放 ${track.title}`)
     name.replaceChildren(node('strong', '', track.title), node('small', '', track.artist))
     const liked = library.favorites.some(item => item.bvid === track.bvid)
-    const favorite = button(liked ? '取消收藏' : '收藏', () => {
-      library.favorites = liked ? library.favorites.filter(item => item.bvid !== track.bvid) :
-        [track, ...library.favorites].slice(0, 300)
-      changedLibrary()
-    }, 'heart')
+    const favorite = button(liked ? '取消收藏' : '收藏', () => toggleFavorite(track), 'heart')
     favorite.setAttribute('aria-pressed', String(liked))
     const listAction = tab !== 'playlists' ? button('加入歌单', () => playlistDialog(track), 'plus') :
       button('从歌单移除', () => {
@@ -198,11 +194,25 @@ function formatTime(seconds) {
   const secs = Math.floor(seconds || 0)
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
 }
+function renderCurrentFavorite() {
+  const track = current(), liked = !!track && library.favorites.some(item => item.bvid === track.bvid)
+  $('current-favorite').disabled = !track
+  $('current-favorite').setAttribute('aria-pressed', String(liked))
+  $('current-favorite').setAttribute('aria-label', liked ? '从我喜欢移除' : '添加到我喜欢')
+  $('current-favorite').title = liked ? '从我喜欢移除' : '添加到我喜欢'
+}
+function toggleFavorite(track) {
+  const liked = library.favorites.some(item => item.bvid === track.bvid)
+  library.favorites = liked ? library.favorites.filter(item => item.bvid !== track.bvid) :
+    [track, ...library.favorites].slice(0, 300)
+  changedLibrary()
+}
 function renderTransport() {
   const active = current()
   const ready = !!media?.ready
   $('current-title').textContent = active?.title ?? '还没有播放音乐'
   $('current-artist').textContent = active?.artist ?? '从一首喜欢的歌开始'
+  renderCurrentFavorite()
   $('previous').disabled = !active
   $('next').disabled = !active
   $('play').disabled = !ready
@@ -302,7 +312,7 @@ function renderNowTrack(track) {
     const image = $(id)
     image.referrerPolicy = 'no-referrer'
     image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
-    image.src = track.cover || '/cover-placeholder.svg'
+    image.src = coverUrl(track.cover) || '/cover-placeholder.svg'
   }
   $('now-cover').alt = track.title + ' 封面'
 }
@@ -311,7 +321,7 @@ function setNowOpen(open, updateHistory = true) {
   if (open) pauseRecommendations()
   document.body.classList.toggle('show-now-playing', open)
   $('main-content').inert = open
-  document.querySelector('.rail').inert = open
+  document.querySelector('.rail').inert = open && mobileLayout.matches
   if (open) {
     if (updateHistory && !history.state?.musicPlayer) history.pushState({ musicPlayer: true }, '')
     $('now-close').focus()
@@ -339,8 +349,14 @@ for (const id of ['cover-tab', 'lyrics-tab']) $(id).onkeydown = event => {
     $(next).click(); $(next).focus()
   }
 }
-window.addEventListener('popstate', () => setNowOpen(!!history.state?.musicPlayer, false))
-mobileLayout.addEventListener('change', () => updateLyrics(media?.currentTime || 0, true))
+window.addEventListener('popstate', () => {
+  const open = !!history.state?.musicPlayer
+  if (document.body.classList.contains('show-now-playing') !== open) setNowOpen(open, false)
+})
+mobileLayout.addEventListener('change', () => {
+  document.querySelector('.rail').inert = document.body.classList.contains('show-now-playing') && mobileLayout.matches
+  updateLyrics(media?.currentTime || 0, true)
+})
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
 })
@@ -423,8 +439,12 @@ function renderRecommendations() {
     const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
     control.className = 'recommendation-cover'
     const image = node('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.fetchPriority = 'low'; image.referrerPolicy = 'no-referrer'
-    image.src = track.cover?.replace(/@.*$/, '') + '@240w_240h_1c.webp'
-    image.onerror = () => { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    const originalCover = coverUrl(track.cover)?.replace(/@.*$/, '')
+    image.src = originalCover ? originalCover + '@240w_240h_1c.webp' : '/cover-placeholder.svg'
+    image.onerror = () => {
+      if (originalCover && image.src !== originalCover) image.src = originalCover
+      else { image.onerror = null; image.src = '/cover-placeholder.svg' }
+    }
     const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
     control.setAttribute('aria-label', `播放推荐 ${track.title}`)
     control.replaceChildren(image, playMark)
@@ -524,6 +544,7 @@ function changedLibrary(render = true) {
   dirty = true
   changeNumber++
   persist()
+  renderCurrentFavorite()
   if (render || tab === 'history') renderCollection()
   queueSync()
   renderRecommendations()
@@ -537,7 +558,12 @@ $('discovery').onclick = event => {
   if (target) void runSearch(target.dataset.query)
 }
 $('more').onclick = () => runSearch(query, page + 1)
-for (const tabButton of document.querySelectorAll('[data-tab]')) tabButton.onclick = () => chooseTab(tabButton.dataset.tab)
+for (const tabButton of document.querySelectorAll('[data-tab]')) tabButton.onclick = () => {
+  const wasPlaying = document.body.classList.contains('show-now-playing')
+  if (wasPlaying) setNowOpen(false)
+  chooseTab(tabButton.dataset.tab)
+  if (wasPlaying) tabButton.focus()
+}
 $('playlist-new').onclick = () => playlistDialog()
 $('playlist-form').onsubmit = event => {
   event.preventDefault()
@@ -567,6 +593,8 @@ $('next').onclick = () => player.skip('next')
 $('play').onclick = () => {
   command(media?.paused ? 'play' : 'pause')
 }
+$('current-favorite').innerHTML = icon('heart')
+$('current-favorite').onclick = () => { if (current()) toggleFavorite(current()) }
 $('mode').onclick = () => {
   mode = modes[(modes.indexOf(mode) + 1) % modes.length]
   localStorage.setItem('bili-music-mode', mode)
@@ -631,6 +659,7 @@ function applyCloud(snapshot, keepBackup = false) {
   dirty = false
   persist()
   renderCollection()
+  renderCurrentFavorite()
   scheduleRecommendations()
 }
 async function syncLibrary() {
