@@ -1,6 +1,7 @@
 const encoder = new TextEncoder()
 const maxBodyBytes = 1024 * 1024
-const passwordIterations = 600000
+// Cloudflare Workers Web Crypto rejects PBKDF2 counts above 100,000.
+const passwordIterations = 100000
 const sessionSeconds = 90 * 24 * 60 * 60
 const origins = new Set([
   'http://127.0.0.1:5173',
