@@ -49,6 +49,11 @@ jobs:
       - run: node scripts/prepare-android.mjs
       - run: npm run tauri -- icon src-tauri/app-icon.svg
       - run: npm run tauri -- android build --ci --debug --apk --target aarch64
+      - name: Verify side-by-side Android package
+        run: |
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.robin.bilimusic.sync'"
       - uses: actions/upload-artifact@v4
         with:
           name: bili-music-android
