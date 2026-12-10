@@ -17,3 +17,46 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 .now-close,.now-heading .mobile-only{display:none}
 @media(max-width:760px){.now-heading .mobile-only{display:inline-grid}}
 @media(max-width:760px){.topbar.has-search{display:grid;grid-template-columns:34px 1fr 40px;gap:12px 5px}.topbar.has-search h1{font-size:23px;padding:0;margin:0;align-self:center}.topbar.has-search #search-back{margin-left:-10px}.topbar.has-search .search{grid-column:1/-1}.topbar.has-search .source-badge{display:none}}
+
+/* Automatic lyric view: centered timed lines, with the current line in focus. */
+.lyric-status{font-size:10px;line-height:1.7;color:var(--muted);margin:8px 0;overflow-wrap:anywhere}
+.lyrics #lyrics{position:relative;padding-block:90px;overscroll-behavior:contain;scrollbar-width:thin}
+.lyrics .lyric-line{display:block;width:100%;min-height:44px;background:transparent;text-align:center;white-space:normal;line-height:1.9;font-size:13px;font-weight:400;color:var(--muted);padding:10px 3px;overflow-wrap:anywhere;border-radius:5px}
+.lyrics .lyric-line:hover{background:var(--surface)}
+.lyrics .lyric-line.active{color:var(--text);font-weight:700}
+.lyric-plain{text-align:center;font-size:14px;line-height:2.5;color:var(--muted);min-height:1em;overflow-wrap:anywhere}
+.lyric-empty{text-align:center;padding:12px 0}
+@media(min-width:761px){
+  .show-now-playing{overflow:hidden}
+  .show-now-playing main{visibility:hidden}
+  .show-now-playing .now{position:fixed;inset:0 0 var(--dock-h) 186px;z-index:6;height:auto;padding:28px clamp(24px,4vw,70px);border:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:44px minmax(0,1fr) auto auto;gap:8px 44px;background:#fafafb}
+  .show-now-playing .now-heading{grid-column:1/-1;display:flex;justify-content:flex-start;gap:18px;margin:0}
+  .show-now-playing .now-heading .mobile-only{display:inline-grid}
+  .show-now-playing .now-heading .now-source{margin-left:auto}
+  .show-now-playing .cover-pane{grid-column:1;grid-row:2;align-self:center;min-width:0}
+  .show-now-playing .album-art{max-width:340px;margin:auto}
+  .show-now-playing .cover-pane h3{font-size:21px;text-align:center;margin-top:25px}
+  .show-now-playing .cover-pane>p{text-align:center;font-size:13px}
+  .show-now-playing .player-status{grid-column:1;grid-row:3;margin:0;text-align:center}
+  .show-now-playing #source-link{grid-column:1;grid-row:4;text-align:center}
+  .show-now-playing .lyrics{grid-column:2;grid-row:2/5;display:flex;flex-direction:column;min-height:0;margin:0}
+  .show-now-playing .lyrics .panel-heading{flex:none}
+  .show-now-playing .lyric-status{flex:none;text-align:center;min-height:34px;font-size:11px}
+  .show-now-playing .lyrics #lyrics{max-height:none;height:100%;padding-block:180px;mask-image:linear-gradient(transparent,#000 8%,#000 92%,transparent)}
+  .show-now-playing .lyrics .lyric-line{font-size:18px;padding-block:14px}
+}
+@media(min-width:1450px){.show-now-playing .now{left:210px}}
+@media(min-width:761px) and (max-width:1100px){.show-now-playing .now{left:155px;gap:8px 24px;padding-inline:26px}.show-now-playing .cover-pane h3{font-size:17px}.show-now-playing .lyrics .lyric-line{font-size:16px}}
+@media(max-width:760px){
+  .show-lyrics .lyrics{display:flex;flex-direction:column;height:calc(100dvh - 325px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:120px}
+  .show-lyrics .lyrics .panel-heading{flex:none}
+  .show-lyrics .lyric-status{flex:none;text-align:center;font-size:10px;max-height:38px;overflow:hidden}
+  .show-lyrics #lyrics{height:100%;min-height:0;padding-block:140px;mask-image:linear-gradient(transparent,#000 10%,#000 90%,transparent)}
+  .show-lyrics .lyrics .lyric-line{font-size:18px;line-height:1.9;padding:13px 0;min-height:48px}
+  .show-lyrics .lyrics .lyric-line.active{color:var(--text);font-weight:700}
+  .show-lyrics .lyrics .text-button{font-size:11px;min-width:60px}
+}
+@media(max-width:760px) and (orientation:landscape){.show-lyrics .lyrics{height:130px}.show-lyrics #lyrics{padding-block:50px}.show-lyrics .lyrics .lyric-line{font-size:14px;padding-block:8px}}
+@media(min-width:761px){.show-now-playing .now{height:calc(100dvh - var(--dock-h));min-height:0;align-self:auto;overflow:hidden}.show-now-playing .lyrics #lyrics{flex:1;min-height:0;height:0}}
+
+@media(max-width:760px){.show-lyrics #source-link,.show-lyrics .player-status:empty{display:none}}

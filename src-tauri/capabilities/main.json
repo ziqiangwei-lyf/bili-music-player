@@ -19,6 +19,9 @@
         },
         {
           "url": "https://bili-music-sync.plaud-academy.workers.dev/api/*"
+        },
+        {
+          "url": "https://lrclib.net/api/search*"
         }
       ]
     },

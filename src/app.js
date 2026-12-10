@@ -1,7 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
 import { searchMusic, toListen1, player } from './listen1.js'
-import { lyricIndex, parseLyrics } from './playback.js'
+import { lyricIndex } from './playback.js'
+import { createLyricsLookup } from './lyrics.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
@@ -14,7 +15,10 @@ function readStorage(key, fallback) {
 }
 let { library, revision, dirty } = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
 function persist() { localStorage.setItem(storageKey, JSON.stringify({ library, revision, dirty })) }
-let lyricsByVideo = readStorage('bili-music-lyrics', {})
+let lyricCache = readStorage('bili-music-auto-lyrics-v1', {})
+let lyricTrackId, lyricEntry = null, lyricRequest = null, lyricAttempted = false
+let lyricMessage = '播放歌曲后自动匹配歌词', lyricScrollUntil = 0
+const lookupLyrics = createLyricsLookup((...args) => native ? fetchNative(...args) : fetch(...args))
 let tab = 'discover'
 let selectedPlaylist = null
 let targetTrack = null
@@ -200,6 +204,7 @@ function renderTransport() {
   $('mode').setAttribute('aria-label', `播放模式：${modeLabel[mode]}`)
   $('seek').disabled = !ready || !media.duration
   $('volume').disabled = !ready
+  $('lyric-retry').disabled = !ready || !media.duration || !!lyricRequest
   if (!seeking) {
     $('seek').max = media?.duration || 1
     $('seek').value = media?.currentTime || 0
@@ -207,25 +212,76 @@ function renderTransport() {
   }
   $('duration').textContent = formatTime(media?.duration)
 }
+function prepareLyrics(track) {
+  if (!track || lyricTrackId === track.bvid) return
+  lyricRequest?.abort(); lyricRequest = null
+  lyricTrackId = track.bvid
+  lyricEntry = lyricCache[track.bvid] || null
+  lyricAttempted = !!lyricEntry
+  lyricScrollUntil = 0
+  lyricMessage = '正在读取音频信息以匹配歌词…'
+  renderLyrics()
+}
+async function loadLyrics(force = false) {
+  const track = current(), duration = media?.duration
+  if (!track || !Number.isFinite(duration) || duration <= 0 || (!force && lyricAttempted)) return
+  lyricRequest?.abort()
+  const controller = new AbortController()
+  lyricRequest = controller; lyricAttempted = true
+  lyricEntry = null; lyricMessage = '正在自动匹配歌词…'
+  renderLyrics()
+  const timeout = setTimeout(() => controller.abort(), 12000)
+  try {
+    const found = await lookupLyrics(track, duration, controller.signal)
+    if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
+    lyricEntry = found
+    lyricMessage = '未找到这首歌的歌词'
+    if (found) {
+      lyricCache = Object.fromEntries([[track.bvid, found], ...Object.entries(lyricCache).filter(([id]) => id !== track.bvid)].slice(0, 50))
+      try { localStorage.setItem('bili-music-auto-lyrics-v1', JSON.stringify(lyricCache)) } catch { /* Lyrics still work when storage is full. */ }
+    }
+  } catch (error) {
+    if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
+    lyricMessage = controller.signal.aborted ? '歌词请求超时，点击重试' : error.message || '歌词加载失败，请重试'
+  } finally {
+    clearTimeout(timeout)
+    if (controller === lyricRequest) { lyricRequest = null; renderLyrics(); updateLyrics(media?.currentTime || 0, true) }
+  }
+}
 function renderLyrics() {
-  const lines = lyricsByVideo[current()?.bvid] || []
+  const lines = lyricEntry?.lines || []
   activeLyric = -1
-  $('lyrics').replaceChildren(...(lines.length ? lines.map(line => node('p', 'lyric-line', line.text)) :
-    [node('p', 'muted', '暂无歌词')]))
+  $('lyric-retry').hidden = !!lyricRequest || !current()
+  $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
+  $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
+    `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist}${lines.length ? '' : ' · 暂无此版本的逐行时间轴'}` : lyricMessage
+  $('lyrics').replaceChildren(...(lines.length ? lines.map(line => {
+    const item = button(line.text || '♪', () => { command('seek', line.at); lyricScrollUntil = 0; updateLyrics(line.at, true) })
+    item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${line.text}`)
+    return item
+  }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', text)) :
+    [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
   $('lyrics').scrollTop = 0
 }
-function updateLyrics(seconds) {
-  const lines = lyricsByVideo[current()?.bvid] || []
+function updateLyrics(seconds, force = false) {
+  const lines = lyricEntry?.lines || []
   const next = lyricIndex(lines, seconds)
-  if (next === activeLyric) return
-  $('lyrics').children[activeLyric]?.classList.remove('active')
-  const line = $('lyrics').children[next]
-  if (line) {
-    line.classList.add('active')
-    $('lyrics').scrollTop = line.offsetTop - $('lyrics').offsetTop - $('lyrics').clientHeight / 3
-  }
+  if (next !== activeLyric) {
+    $('lyrics').children[activeLyric]?.classList.remove('active')
+    $('lyrics').children[activeLyric]?.removeAttribute('aria-current')
+    $('lyrics').children[next]?.classList.add('active')
+    $('lyrics').children[next]?.setAttribute('aria-current', 'true')
+  } else if (!force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
+  if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
+  const container = $('lyrics'), line = container.children[next]
+  if (line && (force || Date.now() >= lyricScrollUntil)) {
+    const top = container.scrollTop + line.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientHeight / 2 + line.clientHeight / 2
+    container.scrollTo({ top, behavior: force || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  }
 }
+for (const event of ['wheel', 'touchmove']) $('lyrics').addEventListener(event, () => { lyricScrollUntil = Date.now() + 4000 }, { passive: true })
+$('lyric-retry').onclick = () => loadLyrics(true)
 let coverBvid
 function renderNowTrack(track) {
   if (!track) return
@@ -249,6 +305,7 @@ function setNowOpen(open, updateHistory = true) {
   if (open) {
     if (updateHistory && !history.state?.musicPlayer) history.pushState({ musicPlayer: true }, '')
     $('now-close').focus()
+    updateLyrics(media?.currentTime || 0, true)
   } else {
     if (updateHistory && history.state?.musicPlayer) history.back()
     $('now-jump').focus()
@@ -259,6 +316,7 @@ function showLyrics(show) {
   document.body.classList.toggle('show-lyrics', show)
   $('cover-tab').setAttribute('aria-selected', String(!show))
   $('lyrics-tab').setAttribute('aria-selected', String(show))
+  if (show) updateLyrics(media?.currentTime || 0, true)
 }
 $('cover-tab').onclick = () => showLyrics(false)
 $('lyrics-tab').onclick = () => showLyrics(true)
@@ -270,7 +328,7 @@ for (const id of ['cover-tab', 'lyrics-tab']) $(id).onkeydown = event => {
   }
 }
 window.addEventListener('popstate', () => setNowOpen(!!history.state?.musicPlayer, false))
-mobileLayout.addEventListener('change', event => { if (!event.matches) setNowOpen(false) })
+mobileLayout.addEventListener('change', () => updateLyrics(media?.currentTime || 0, true))
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
 })
@@ -283,10 +341,9 @@ function startTrack(nextIndex) {
   renderNowTrack(track)
   $('source-link').href = videoPage(track.bvid)
   $('source-link').hidden = false
-  $('lyric-pick').disabled = false
   $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
-  renderLyrics()
+  prepareLyrics(track)
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   player.play(nextIndex)
 }
@@ -300,7 +357,7 @@ window.addEventListener('listen1-player', event => {
     media = null
     renderNowTrack(current())
     $('source-link').href = videoPage(current()?.bvid || '')
-    renderLyrics()
+    prepareLyrics(current())
     renderTransport()
   }
   if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
@@ -317,6 +374,7 @@ window.addEventListener('listen1-player', event => {
     changedLibrary(false)
   }
   renderTransport()
+  loadLyrics()
   updateLyrics(media.currentTime)
 })
 
@@ -395,8 +453,7 @@ $('volume').oninput = () => {
 }
 $('now-jump').onclick = () => {
   if (current()) {
-    if (mobileLayout.matches) setNowOpen(true)
-    else $('now-playing').scrollIntoView({ block: 'start', behavior: 'smooth' })
+    setNowOpen(true)
   } else { chooseTab('discover'); $('keyword').focus() }
 }
 $('queue-open').onclick = () => {
@@ -417,24 +474,6 @@ $('source-link').onclick = async event => {
   try { await openUrl(videoPage(current().bvid)) }
   catch { $('player-status').textContent = '系统无法打开原视频链接。' }
 }
-$('lyric-pick').onclick = () => $('lyric-input').click()
-$('lyric-input').onchange = async () => {
-  const selected = $('lyric-input')
-  const file = selected.files[0]
-  const bvid = current()?.bvid
-  selected.value = ''
-  if (!file || !bvid) return
-  if (file.size > 64_000) { $('player-status').textContent = '歌词文件太大，最多 64 KB。'; return }
-  try {
-    const lines = parseLyrics(await file.text())
-    if (!lines.length || lines.length > 500) { $('player-status').textContent = '歌词需要 1–500 条有效的 LRC 时间标签。'; return }
-    const updated = { ...lyricsByVideo, [bvid]: lines }
-    localStorage.setItem('bili-music-lyrics', JSON.stringify(updated))
-    lyricsByVideo = updated
-    if (current()?.bvid === bvid) { renderLyrics(); updateLyrics(media?.currentTime || 0) }
-  } catch { $('player-status').textContent = '无法读取或保存歌词文件。' }
-}
-
 const syncUrl = 'https://bili-music-sync.plaud-academy.workers.dev/api/library'
 let key = localStorage.getItem('bili-music-sync-key') || ''
 let syncing = false
