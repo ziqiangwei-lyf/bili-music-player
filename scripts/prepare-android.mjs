@@ -15,3 +15,22 @@ await writeFile(new URL('res/xml/network_security_config.xml', base), `<?xml ver
   </domain-config>
 </network-security-config>
 `)
+const gradle = new URL('../../build.gradle.kts', base)
+let build = await readFile(gradle, 'utf8')
+if (!build.includes('import java.io.FileInputStream')) build = `import java.io.FileInputStream\n${build}`
+if (!build.includes('create("release")')) {
+  if (!build.includes('buildTypes {') || !build.includes('getByName("release") {')) throw new Error('Android Gradle template changed; release signing was not configured')
+  build = build.replace('buildTypes {', `signingConfigs {
+        create("release") {
+            val properties = Properties()
+            properties.load(FileInputStream(rootProject.file("keystore.properties")))
+            keyAlias = properties["keyAlias"] as String
+            keyPassword = properties["password"] as String
+            storeFile = file(properties["storeFile"] as String)
+            storePassword = properties["password"] as String
+        }
+    }
+    buildTypes {`)
+  build = build.replace('getByName("release") {', 'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")')
+}
+await writeFile(gradle, build)

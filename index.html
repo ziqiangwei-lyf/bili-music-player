@@ -115,9 +115,15 @@
         <label for="sync-key">原同步密钥（只在首次创建账号时填写）</label>
         <input id="sync-key" type="password" autocomplete="off" placeholder="64 位十六进制密钥" spellcheck="false">
       </div>
+      <div id="sync-change-fields" class="sync-fields" hidden>
+        <label for="sync-new-password">设置新密码（至少 12 位）</label>
+        <input id="sync-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+        <label for="sync-confirm-password">再次输入新密码</label>
+        <input id="sync-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="128">
+      </div>
       <p id="sync-status" class="muted" role="status"></p>
       <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
-      <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" data-close="sync-dialog">关闭</button><button id="sync-submit" type="submit" class="primary">登录并同步</button></div>
+      <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" data-close="sync-dialog">关闭</button><button type="button" id="sync-change-password" class="primary" hidden>保存新密码</button><button id="sync-submit" type="submit" class="primary">登录并同步</button></div>
     </form>
   </dialog>
   <script src="/vendor/listen1/howler.core.min.js"></script>

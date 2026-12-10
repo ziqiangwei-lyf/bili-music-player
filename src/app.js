@@ -812,6 +812,8 @@ function renderSyncForm() {
   const loggedIn = !!session
   $('sync-login-fields').hidden = loggedIn
   $('sync-setup-fields').hidden = loggedIn || !setupMode
+  $('sync-change-fields').hidden = !loggedIn
+  $('sync-change-password').hidden = !loggedIn
   $('sync-submit').hidden = loggedIn
   $('sync-disconnect').hidden = !key
   $('sync-intro').textContent = loggedIn
@@ -827,7 +829,8 @@ async function accountRequest(path, body, credential) {
     body: JSON.stringify(body),
   })
   const result = await response.json()
-  if (!response.ok) throw new Error({ 401: '账号、密码或原同步密钥不正确。', 409: '账号已创建，请直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status] || result.error || '登录失败。')
+  if (!response.ok) throw new Error((path === '/password' && response.status === 401 ? '登录已过期，请重新登录。' :
+    { 401: '账号、密码或原同步密钥不正确。', 409: '账号已创建，请直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status]) || result.error || '请求失败。')
   return result
 }
 function queueSync() {
@@ -905,6 +908,7 @@ async function syncLibrary() {
 $('sync-open').onclick = async () => {
   $('sync-user').value = syncUser
   $('sync-password').value = ''
+  $('sync-new-password').value = $('sync-confirm-password').value = ''
   $('sync-key').value = localStorage.getItem('bili-music-sync-key') || ''
   $('sync-dialog').showModal()
   renderSyncForm()
@@ -920,6 +924,7 @@ $('sync-open').onclick = async () => {
 }
 $('sync-form').onsubmit = async event => {
   event.preventDefault()
+  if (session) { $('sync-change-password').click(); return }
   const username = $('sync-user').value.trim(), password = $('sync-password').value
   if (!username || !password) { setSyncStatus('请输入账号和密码。'); return }
   const oldKey = $('sync-key').value.trim()
@@ -951,6 +956,20 @@ $('sync-form').onsubmit = async event => {
   } catch (error) { setSyncStatus(error.message || '登录失败，请检查网络。'); return }
   finally { $('sync-submit').disabled = false }
   void syncLibrary()
+}
+$('sync-change-password').onclick = async () => {
+  const password = $('sync-new-password').value
+  if (password.length < 12 || password.length > 128) { setSyncStatus('新密码需要 12–128 位。'); return }
+  if (password !== $('sync-confirm-password').value) { setSyncStatus('两次输入的密码不一致。'); return }
+  const action = $('sync-change-password')
+  action.disabled = true
+  setSyncStatus('正在保存新密码…')
+  try {
+    await accountRequest('/password', { password }, session)
+    $('sync-new-password').value = $('sync-confirm-password').value = ''
+    setSyncStatus(`新密码已保存。现在可以在手机上用账号 ${syncUser} 和新密码登录。`)
+  } catch (error) { setSyncStatus(error.message || '保存失败，请重试。') }
+  finally { action.disabled = false }
 }
 $('sync-disconnect').onclick = async () => {
   const oldSession = session

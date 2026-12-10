@@ -108,6 +108,7 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 .playlist-actions .outline{padding-inline:12px}
 #import-dialog[open],#export-dialog[open]{display:grid;gap:12px}
 .sync-fields{display:grid;gap:8px}
+.sync-fields[hidden]{display:none}
 #import-dialog>p,#export-dialog>p{font-size:12px;line-height:1.7}
 #import-dialog>label{font-size:12px}
 #import-dialog input{width:100%;min-width:0;min-height:44px;border:1px solid #d9d9df;background:#fafafb;color:var(--text);border-radius:8px;padding:8px 12px}

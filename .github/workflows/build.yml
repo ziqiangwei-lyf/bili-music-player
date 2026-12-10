@@ -48,12 +48,26 @@ jobs:
       - run: npm run tauri -- android init --ci --skip-targets-install
       - run: node scripts/prepare-android.mjs
       - run: npm run tauri -- icon src-tauri/app-icon.svg
-      - run: npm run tauri -- android build --ci --debug --apk --target aarch64
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEY_BASE64"
+          test -n "$ANDROID_KEY_PASSWORD"
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/shenggui-upload.p12"
+          printf 'keyAlias=upload\npassword=%s\nstoreFile=%s\n' "$ANDROID_KEY_PASSWORD" "$RUNNER_TEMP/shenggui-upload.p12" > src-tauri/gen/android/keystore.properties
+          chmod 600 "$RUNNER_TEMP/shenggui-upload.p12" src-tauri/gen/android/keystore.properties
+      - run: npm run tauri -- android build --ci --apk --target aarch64
       - name: Verify side-by-side Android package
         run: |
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" | grep -F "package: name='com.robin.bilimusic.sync'"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"
+          grep -F 'Signer #1 certificate DN: CN=Shenggui Personal Release' "$RUNNER_TEMP/signature.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: bili-music-android
