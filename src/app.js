@@ -919,7 +919,7 @@ $('sync-open').onclick = async () => {
     if (!response.ok) throw new Error()
     setupMode = !(await response.json()).configured
     renderSyncForm()
-    setSyncStatus(setupMode ? '请设置账号和至少 12 位密码。' : '输入账号密码即可连接已有曲库。')
+    setSyncStatus(setupMode ? '请设置账号和至少 6 位密码。' : '输入账号密码即可连接已有曲库。')
   } catch { setSyncStatus('无法连接同步服务，请检查网络后重试。') }
 }
 $('sync-form').onsubmit = async event => {
@@ -928,8 +928,8 @@ $('sync-form').onsubmit = async event => {
   const username = $('sync-user').value.trim(), password = $('sync-password').value
   if (!username || !password) { setSyncStatus('请输入账号和密码。'); return }
   const oldKey = $('sync-key').value.trim()
-  if (setupMode && (!/^[a-f0-9]{64}$/i.test(oldKey) || password.length < 12)) {
-    setSyncStatus('首次创建账号需要原同步密钥和至少 12 位密码。'); return
+  if (setupMode && (!/^[a-f0-9]{64}$/i.test(oldKey) || password.length < 6)) {
+    setSyncStatus('首次创建账号需要原同步密钥和至少 6 位密码。'); return
   }
   $('sync-submit').disabled = true
   setSyncStatus(setupMode ? '正在创建账号…' : '正在登录…')
@@ -959,7 +959,7 @@ $('sync-form').onsubmit = async event => {
 }
 $('sync-change-password').onclick = async () => {
   const password = $('sync-new-password').value
-  if (password.length < 12 || password.length > 128) { setSyncStatus('新密码需要 12–128 位。'); return }
+  if (password.length < 6 || password.length > 128) { setSyncStatus('新密码需要 6–128 位。'); return }
   if (password !== $('sync-confirm-password').value) { setSyncStatus('两次输入的密码不一致。'); return }
   const action = $('sync-change-password')
   action.disabled = true

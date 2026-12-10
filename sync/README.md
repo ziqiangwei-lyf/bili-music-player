@@ -9,9 +9,9 @@
 - 音乐库为 `{ favorites: Track[], playlists: { id, name, tracks: Track[] }[], history: Track[] }`。`Track` 包含字符串字段 `bvid`、`title`、`artist`、`duration`、`cover`，其中封面、时长和作者可以为空。
 - 总请求体上限 1 MiB，收藏 300 条、歌单 30 个、每个歌单 100 条、历史 100 条。API 只保存上述字段。
 - `GET /api/account/status` 返回是否已创建个人账号。
-- `POST /api/account/setup` 需原同步密钥或独立的 `ACCOUNT_SETUP_KEY`，提交账号与至少 12 位密码，只允许创建一次。独立授权码适用于旧设备未保存同步密钥的情况；账号创建后即使授权码仍存在，也无法再次创建账号。
+- `POST /api/account/setup` 需原同步密钥或独立的 `ACCOUNT_SETUP_KEY`，提交账号与至少 6 位密码，只允许创建一次。独立授权码适用于旧设备未保存同步密钥的情况；账号创建后即使授权码仍存在，也无法再次创建账号。
 - `POST /api/account/login` 返回设备会话；`POST /api/account/logout` 仅撤销当前设备会话。登录入口按来源限速。
-- `POST /api/account/password` 只接受有效设备会话，可设置 12–128 位新密码；原密码无法从服务端读取。改密码不会删除曲库或结束现有设备会话。
+- `POST /api/account/password` 只接受有效设备会话，可设置 6–128 位新密码；原密码无法从服务端读取。改密码不会删除曲库或结束现有设备会话。
 
 ## 本地验证
 
