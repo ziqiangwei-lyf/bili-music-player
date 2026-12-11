@@ -21,7 +21,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: rustup update stable
-      - run: npm run tauri -- icon src-tauri/app-icon.svg
+      - run: npm run tauri -- icon public/mascot.png
       - run: npm run tauri -- build --ci --bundles nsis
       - uses: actions/upload-artifact@v4
         with:
@@ -47,7 +47,7 @@ jobs:
           echo "NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
       - run: npm run tauri -- android init --ci --skip-targets-install
       - run: node scripts/prepare-android.mjs
-      - run: npm run tauri -- icon src-tauri/app-icon.svg
+      - run: npm run tauri -- icon public/mascot.png
       - name: Configure Android release signing
         env:
           ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
@@ -64,7 +64,7 @@ jobs:
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" | grep -F "package: name='com.robin.bilimusic.sync'"
-          "$aapt" dump badging "$apk" | grep -F "versionName='0.3.7'"
+          "$aapt" dump badging "$apk" | grep -F "versionName='0.3.8'"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"

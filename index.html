@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <title>声轨 · 发现喜欢的音乐</title>
+  <title>栖音 · 发现喜欢的音乐</title>
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到音乐内容</a>
   <div class="layout">
     <aside class="rail">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"><img src="/mascot.svg" alt=""></span><div><strong>声轨</strong><small>BILI MUSIC</small></div></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><img src="/mascot.png" alt=""></span><div><strong>栖音</strong><small>QIYIN MUSIC</small></div></div>
       <p class="nav-label">音乐</p>
       <nav aria-label="曲库">
         <button data-tab="discover" aria-current="page"><span data-icon="compass"></span><span>发现</span></button>
@@ -59,7 +59,7 @@
     <aside id="now-playing" class="now" aria-labelledby="now-title">
       <div class="panel-heading now-heading"><button id="now-close" class="icon mobile-only" aria-label="收起播放页"><span data-icon="chevron-down"></span></button><h2 id="now-title">正在播放</h2><span class="now-source">BILIBILI</span></div>
       <div class="now-tabs mobile-only" role="tablist" aria-label="播放页视图"><button id="cover-tab" role="tab" aria-selected="true">歌曲</button><button id="lyrics-tab" role="tab" aria-selected="false">歌词</button></div>
-      <div class="cover-pane"><div class="album-art"><img id="now-cover" src="/cover-placeholder.svg" alt="声轨音乐封面"></div><h3 id="now-track-title">音乐，让片刻有了回响</h3><p id="now-track-artist">选一首喜欢的歌，戴上耳机</p></div>
+      <div class="cover-pane"><div class="album-art"><img id="now-cover" src="/cover-placeholder.svg" alt="栖音音乐封面"></div><h3 id="now-track-title">音乐，让片刻有了回响</h3><p id="now-track-artist">选一首喜欢的歌，戴上耳机</p></div>
       <p id="player-status" class="player-status" role="status"></p>
       <a id="source-link" href="https://www.bilibili.com/" target="_blank" rel="noopener noreferrer" hidden>在 B 站查看来源 <span aria-hidden="true">↗</span></a>
       <section class="lyrics" aria-labelledby="lyrics-title"><div class="panel-heading"><h3 id="lyrics-title">歌词</h3><button id="lyric-retry" class="text-button" hidden>重试</button></div><p id="lyric-status" class="lyric-status" role="status">播放歌曲后自动匹配歌词</p><div id="lyrics" tabindex="0" aria-label="滚动歌词"><p class="muted lyric-empty">播放歌曲后自动匹配歌词</p></div><div id="lyric-adjust" class="lyric-adjust" hidden><button id="lyric-earlier" type="button" aria-label="歌词提前半秒">提前</button><output id="lyric-offset" aria-live="polite">已同步</output><button id="lyric-later" type="button" aria-label="歌词延后半秒">延后</button></div></section>
@@ -96,7 +96,7 @@
   </dialog>
   <dialog id="export-dialog" aria-labelledby="export-title">
     <h2 id="export-title">导出歌单</h2>
-    <p class="muted">CSV 使用网易云导出工具常见的 index、title、artist、album 列。JSON 保留 B 站 BV 号，适合以后精确导回声轨。</p>
+    <p class="muted">CSV 使用网易云导出工具常见的 index、title、artist、album 列。JSON 保留 B 站 BV 号，适合以后精确导回栖音。</p>
     <p id="export-status" role="status"></p>
     <div class="dialog-actions"><button data-close="export-dialog" type="button">取消</button><button id="export-csv" class="outline" type="button">导出 CSV</button><button id="export-json" class="primary" type="button">备份 JSON</button></div>
   </dialog>
@@ -108,7 +108,7 @@
         <button id="sync-mode-login" type="button" aria-pressed="true">登录</button>
         <button id="sync-mode-register" type="button" aria-pressed="false">注册新账号</button>
       </div>
-      <div id="sync-account" class="sync-account" hidden><img src="/mascot.svg" alt=""><div><strong id="sync-account-name"></strong><small>本机曲库与云端自动同步</small></div><span class="sync-online">已连接</span></div>
+      <div id="sync-account" class="sync-account" hidden><img src="/mascot.png" alt=""><div><strong id="sync-account-name"></strong><small>本机曲库与云端自动同步</small></div><span class="sync-online">已连接</span></div>
       <div id="sync-login-fields" class="sync-fields">
         <label for="sync-user">账号</label>
         <input id="sync-user" autocomplete="username" maxlength="40" spellcheck="false">
