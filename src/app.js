@@ -266,7 +266,7 @@ function prepareLyrics(track) {
   renderLyrics()
 }
 async function loadLyrics(force = false) {
-  const track = current(), duration = media?.duration
+  const track = current(), duration = media?.duration || Number(current()?.seconds) || 0
   if (!lyricsCacheMatchesDuration(lyricEntry, duration)) {
     lyricEntry = null
     lyricAttempted = false
@@ -427,6 +427,7 @@ function startTrack(nextIndex) {
   $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
   prepareLyrics(track)
+  loadLyrics()
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   player.play(nextIndex)
 }
@@ -569,12 +570,26 @@ $('recommendation-play').onclick = () => {
   playRecommendations(all.slice(start, start + 12))
 }
 $('recommendation-refresh').onclick = () => {
+  const list = $('recommendation-list')
+  list.parentElement.querySelector('.previous-batch')?.remove()
+  const old = list.cloneNode(true)
+  old.removeAttribute('id'); old.classList.add('previous-batch'); old.setAttribute('aria-hidden', 'true'); old.inert = true
+  list.parentElement.append(old)
   const tracks = recommendationTracks()
   recommendationPage++
-  if (tracks.length && recommendationPage * 12 < tracks.length) { renderRecommendations(); return }
+  if (tracks.length && recommendationPage * 12 < tracks.length) { renderRecommendations(); animateRecommendationSlide(old); return }
   recommendationPage = 0
   renderRecommendations()
+  animateRecommendationSlide(old)
   if (Date.now() - recommendationLastAttempt >= 30000 && recommendationsVisible()) { pauseRecommendations(); void loadRecommendations() }
+}
+function animateRecommendationSlide(old) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { old.remove(); return }
+  const list = $('recommendation-list')
+  list.getAnimations().forEach(animation => animation.cancel())
+  const options = { duration: 420, easing: 'cubic-bezier(.22,.61,.36,1)' }
+  old.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-100%)' }], options).finished.then(() => old.remove(), () => old.remove())
+  list.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], options)
 }
 $('keyword').addEventListener('input', () => { pauseRecommendations(); if (!$('keyword').value.trim()) scheduleRecommendations() })
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseRecommendations(); else scheduleRecommendations() })

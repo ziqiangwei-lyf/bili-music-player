@@ -30,31 +30,25 @@ export async function relatedMusic(bvid, { signal } = {}) {
       duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '' }
   })
 }
-window.listen1Bootstrap = (track, success, failure) => {
-  // The original provider starts a second asynchronous request without returning it.
-  // Scope transport errors to the currently selected track and report them to the UI.
-  const onError = event => {
-    if (!String(event.reason?.listen1Url).includes('bvid=' + track.id.slice('bitrack_v_'.length))) return
-    event.preventDefault()
-    window.removeEventListener('unhandledrejection', onError)
-    window.dispatchEvent(new CustomEvent('listen1-error', { detail: String(event.reason?.message || event.reason) }))
-  }
-  window.addEventListener('unhandledrejection', onError)
-  Promise.resolve(window.listen1Bilibili.bootstrap_track(track, async sound => {
-    window.removeEventListener('unhandledrejection', onError)
+window.listen1Bootstrap = async (track, success, failure) => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const [bvid, pageCid] = track.id.slice('bitrack_v_'.length).split('-')
+    const view = await requestBilibili('https://api.bilibili.com/x/web-interface/view?' + new URLSearchParams({ bvid }), controller.signal)
+    const cid = pageCid || view.data.data.pages?.[0]?.cid
+    if (!cid) throw new Error('无法读取视频音频信息')
+    const result = await requestBilibili('https://api.bilibili.com/x/player/playurl?' + new URLSearchParams({ fnval: '16', bvid, cid: String(cid) }), controller.signal)
+    const sound = result.data.data.dash?.audio?.[0]?.baseUrl
+    if (!sound) throw new Error('该视频没有可用音频')
     if (window.threadPlayer.currentAudio?.id !== track.id) return
-    try {
-      const url = native ? await invoke('listen1_stream', { url: sound.url, token: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) : '/__listen1-media?url=' + encodeURIComponent(sound.url.replace(/^http:/, 'https:'))
-      success({ ...sound, url })
-    } catch (error) {
-      window.dispatchEvent(new CustomEvent('listen1-error', { detail: String(error.message || error) }))
-      failure()
-    }
-  }, () => { window.removeEventListener('unhandledrejection', onError); failure() })).catch(error => {
-    window.removeEventListener('unhandledrejection', onError)
-    window.dispatchEvent(new CustomEvent('listen1-error', { detail: String(error.message || error) }))
+    const url = native ? await invoke('listen1_stream', { url: sound, token: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) : '/__listen1-media?url=' + encodeURIComponent(sound.replace(/^http:/, 'https:'))
+    if (window.threadPlayer.currentAudio?.id === track.id) success({ url, platform: 'bilibili' })
+  } catch (error) {
+    if (window.threadPlayer.currentAudio?.id !== track.id) return
+    window.dispatchEvent(new CustomEvent('listen1-error', { detail: controller.signal.aborted ? '音频请求超时，请重试' : String(error.message || error) }))
     failure()
-  })
+  } finally { clearTimeout(timer) }
 }
 export function searchMusic(keyword, page = 1, { signal } = {}) {
   if (!keyword.trim() || keyword.length > 100 || !Number.isInteger(page) || page < 1) return Promise.reject(new Error('Invalid search'))
