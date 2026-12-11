@@ -64,7 +64,7 @@ jobs:
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" | grep -F "package: name='com.robin.bilimusic.sync'"
-          "$aapt" dump badging "$apk" | grep -F "versionName='0.3.6'"
+          "$aapt" dump badging "$apk" | grep -F "versionName='0.3.7'"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"

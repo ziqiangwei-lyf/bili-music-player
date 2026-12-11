@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { songHints, chooseLyrics, createLyricsLookup, wordTimedLines } from '../src/lyrics.js'
+import { songHints, chooseLyrics, createLyricsLookup, wordTimedLines, lyricsCacheMatchesDuration } from '../src/lyrics.js'
 const track = { title: '【4K Hi-Res无损音质】《晴天》- 周杰伦 -“故事的小黄花”', artist: '音乐上传者' }
 const record = { id: 1, trackName: '晴天', artistName: '周杰伦', duration: 270, syncedLyrics: '[00:00]A\n[00:20]B', plainLyrics: 'A\nB' }
+test('refreshes cached lyrics when the audio version duration changes', () => {
+  assert.equal(lyricsCacheMatchesDuration({ duration: 270 }, 271), true)
+  assert.equal(lyricsCacheMatchesDuration({ duration: 270 }, 315), false)
+})
 test('removes video quality decorations and extracts the song without using uploader as artist', () => {
   const hints = songHints(track)
   assert.ok(hints.titles.includes('晴天'))
