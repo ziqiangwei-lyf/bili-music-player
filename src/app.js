@@ -2,7 +2,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricFill, lyricIndex, seekWithoutRestart } from './playback.js'
-import { createLyricsLookup } from './lyrics.js'
+import { createLyricsLookup, lyricsCacheMatchesDuration } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
@@ -30,6 +30,8 @@ function readStorage(key, fallback) {
 let { library, revision, dirty } = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
 function persist() { localStorage.setItem(storageKey, JSON.stringify({ library, revision, dirty })) }
 let lyricCache = readStorage('bili-music-auto-lyrics-v1', {})
+const lyricOffsets = readStorage('bili-music-lyric-offsets-v1', {})
+const lyricOffset = () => Number(lyricOffsets[current()?.bvid]) || 0
 let lyricTrackId, lyricEntry = null, lyricRequest = null, lyricAttempted = false
 let lyricMessage = '播放歌曲后自动匹配歌词', lyricScrollUntil = 0
 const lookupLyrics = createLyricsLookup((...args) => native ? fetchNative(...args) : fetch(...args))
@@ -53,12 +55,12 @@ const savedVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 let chosenVolume = Number.isFinite(savedVolume) ? Math.max(0, Math.min(1, savedVolume)) : 1
 const current = () => queue[index]
 const icons = {
-  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
-  playlist: '<path d="M4 6h11M4 11h8M4 16h7m6-5v8m0-8 4-1v7"/><ellipse cx="15" cy="19" rx="2" ry="1.5"/><ellipse cx="19" cy="17" rx="2" ry="1.5"/>',
-  history: '<path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-5v6l4 2"/>',
-  cloud: '<path d="M7 18H6a4 4 0 0 1-.3-8A6.5 6.5 0 0 1 18 8a5 5 0 0 1 0 10h-1m-5 3V12m-3 3 3-3 3 3"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m12 5 1.6 5.4L19 12l-5.4 1.6L12 19l-1.6-5.4L5 12l5.4-1.6z"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+  playlist: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7 9h8M7 13h6m5-5v7"/><circle cx="16" cy="16" r="2"/>',
+  history: '<path d="M4 10a8 8 0 1 1 1.6 7M4 5v5h5m3-4v6l4 2"/><path d="m19 3 .5 1.5L21 5l-1.5.5L19 7l-.5-1.5L17 5l1.5-.5z"/>',
+  cloud: '<path d="M6 18a4 4 0 0 1-.4-8A6.7 6.7 0 0 1 18 8a5 5 0 0 1 .1 10H18M12 21V11m-3 3 3-3 3 3"/><path d="m18 3 .4 1.1 1.1.4-1.1.4L18 6l-.4-1.1-1.1-.4 1.1-.4z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
-  music: '<path d="M9 18V6l11-2v12M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',
+  music: '<path d="M9 18V6l11-2v12M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/><path d="m4 4 .5 1.5L6 6l-1.5.5L4 8l-.5-1.5L2 6l1.5-.5z"/>',
   headphones: '<path d="M4 14v-3a8 8 0 0 1 16 0v3M4 12H3v7h4v-7zm16 0h1v7h-4v-7z"/>',
   wave: '<path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/>',
   volume: '<path d="m3 9 4 0 5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
@@ -265,6 +267,11 @@ function prepareLyrics(track) {
 }
 async function loadLyrics(force = false) {
   const track = current(), duration = media?.duration
+  if (!lyricsCacheMatchesDuration(lyricEntry, duration)) {
+    lyricEntry = null
+    lyricAttempted = false
+    renderLyrics()
+  }
   if (!track || !Number.isFinite(duration) || duration <= 0 || (!force && lyricAttempted)) return
   lyricRequest?.abort()
   const controller = new AbortController()
@@ -296,6 +303,8 @@ function renderLyrics() {
   activeLyric = -1
   $('lyric-retry').hidden = !!lyricRequest || !current()
   $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
+  $('lyric-adjust').hidden = !lines.length
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : '已同步'
   $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
     `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist}${lines.length ? '' : ' · 暂无此版本的逐行时间轴'}` : lyricMessage
   if (lyricEntry && !preserveJapanese && (lines.length || lyricEntry.plain) && !simplifiedLyricsReady()) {
@@ -306,7 +315,7 @@ function renderLyrics() {
   $('lyrics').replaceChildren(...(lines.length ? lines.map(line => {
     const text = displayLyricText(line.text, preserveJapanese)
     if (!text) { const gap = node('span', 'lyric-gap'); gap.setAttribute('aria-hidden', 'true'); return gap }
-    const item = button('', () => { lyricScrollUntil = 0; seekTo(line.at) })
+    const item = button('', () => { lyricScrollUntil = 0; seekTo(Math.max(0, line.at - lyricOffset())) })
     item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${text}`)
     item.append(node('span', 'lyric-ink', text))
     return item
@@ -316,7 +325,8 @@ function renderLyrics() {
 }
 function updateLyrics(seconds, force = false) {
   const lines = lyricEntry?.lines || []
-  const next = lyricIndex(lines, seconds)
+  const lyricSeconds = seconds + lyricOffset()
+  const next = lyricIndex(lines, lyricSeconds)
   if (next !== activeLyric) {
     $('lyrics').children[activeLyric]?.classList.remove('active')
     $('lyrics').children[activeLyric]?.removeAttribute('aria-current')
@@ -325,7 +335,7 @@ function updateLyrics(seconds, force = false) {
       $('lyrics').children[next].setAttribute('aria-current', 'true')
     }
   }
-  $('lyrics').children[next]?.style.setProperty('--lyric-fill', `${lyricFill(lines[next], seconds, lines[next + 1]?.at, media?.duration)}%`)
+  $('lyrics').children[next]?.style.setProperty('--lyric-fill', `${lyricFill(lines[next], lyricSeconds, lines[next + 1]?.at, media?.duration)}%`)
   if (next === activeLyric && !force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
   if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
@@ -337,6 +347,14 @@ function updateLyrics(seconds, force = false) {
 }
 for (const event of ['wheel', 'touchmove']) $('lyrics').addEventListener(event, () => { lyricScrollUntil = Date.now() + 4000 }, { passive: true })
 $('lyric-retry').onclick = () => loadLyrics(true)
+for (const [id, step] of [['lyric-earlier', .5], ['lyric-later', -.5]]) $(id).onclick = () => {
+  const bvid = current()?.bvid
+  if (!bvid) return
+  lyricOffsets[bvid] = Math.max(-15, Math.min(15, Math.round((lyricOffset() + step) * 2) / 2))
+  localStorage.setItem('bili-music-lyric-offsets-v1', JSON.stringify(lyricOffsets))
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : '已同步'
+  updateLyrics(media?.currentTime || 0, true)
+}
 let coverBvid
 function renderNowTrack(track) {
   if (!track) return
@@ -756,9 +774,10 @@ $('current-favorite').innerHTML = icon('heart')
 $('current-favorite').onclick = () => { if (current()) toggleFavorite(current()) }
 $('mode').onclick = () => {
   mode = modes[(modes.indexOf(mode) + 1) % modes.length]
-  localStorage.setItem('bili-music-mode', mode)
+  $('mode').textContent = modeLabel[mode]
+  $('mode').setAttribute('aria-label', `播放模式：${modeLabel[mode]}`)
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
-  renderTransport()
+  localStorage.setItem('bili-music-mode', mode)
 }
 $('seek').oninput = () => {
   seeking = true
@@ -808,6 +827,7 @@ let session = storedSession
 let key = session || localStorage.getItem('bili-music-sync-key') || ''
 let syncUser = storedUsername
 let authMode = 'login'
+let passwordEditing = false
 let syncing = false
 let syncTimer
 let changeNumber = 0
@@ -841,41 +861,53 @@ function setConflict(snapshot) {
   $('sync-conflict').hidden = !snapshot
   if (snapshot && !$('sync-dialog').open) $('sync-dialog').showModal()
 }
-function setSyncStatus(message) {
+function setSyncStatus(message, tone = 'info') {
   $('sync-status').textContent = message
+  $('sync-status').dataset.tone = tone
   const label = conflict ? '处理同步冲突' : session ? '已登录 · ' + syncUser : '双端同步'
   $('sync-open').querySelector('span:last-child').textContent = label
   $('sync-open-mobile').setAttribute('aria-label', label)
 }
 function renderSyncForm() {
   const loggedIn = !!session
+  $('sync-account').hidden = !loggedIn
+  $('sync-account-name').textContent = syncUser
   $('sync-modes').hidden = loggedIn
   $('sync-mode-login').setAttribute('aria-pressed', String(authMode === 'login'))
   $('sync-mode-register').setAttribute('aria-pressed', String(authMode === 'register'))
   $('sync-login-fields').hidden = loggedIn
   $('sync-register-fields').hidden = loggedIn || authMode !== 'register'
   $('sync-register-confirm').disabled = loggedIn || authMode !== 'register'
-  $('sync-change-fields').hidden = !loggedIn
-  $('sync-new-password').disabled = $('sync-confirm-password').disabled = !loggedIn
-  $('sync-change-password').hidden = !loggedIn
+  $('sync-change-fields').hidden = !loggedIn || !passwordEditing
+  $('sync-new-password').disabled = $('sync-confirm-password').disabled = !loggedIn || !passwordEditing
+  $('sync-change-password').hidden = !loggedIn || !passwordEditing
+  $('sync-edit-password').hidden = !loggedIn
+  $('sync-edit-password').textContent = passwordEditing ? '取消修改' : '修改密码'
   $('sync-submit').hidden = loggedIn
   $('sync-disconnect').hidden = !key
   $('sync-intro').textContent = loggedIn
     ? `已登录 ${syncUser}。收藏、歌单和最近播放会自动同步。`
     : authMode === 'register' ? '注册个人账号后，在手机和电脑上登录同一账号即可同步。'
       : '登录同一账号，自动同步你的收藏、歌单和最近播放。'
-  $('sync-submit').textContent = authMode === 'register' ? '注册并同步' : '登录并同步'
+  if (!$('sync-submit').disabled) $('sync-submit').textContent = authMode === 'register' ? '注册并同步' : '登录并同步'
   $('sync-password').autocomplete = authMode === 'register' ? 'new-password' : 'current-password'
 }
 async function accountRequest(path, body, credential) {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 12000)
+  try {
   const response = await (native ? fetchNative : fetch)(accountUrl + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(credential ? { Authorization: `Bearer ${credential}` } : {}) },
-    body: JSON.stringify(body),
+    body: JSON.stringify(body), signal: controller.signal,
   })
   const result = await response.json()
   if (!response.ok) throw new Error((path === '/password' && response.status === 401 ? '登录已过期，请重新登录。' :
     { 401: '账号或密码不正确。', 409: '账号已被使用，请换一个名称或直接登录。', 429: '尝试次数过多，请稍后再试。' }[response.status]) || result.error || '请求失败。')
   return result
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('连接超时，请检查网络后重试。')
+    throw error
+  } finally { clearTimeout(timeout) }
 }
 function queueSync() {
   if (!key || conflict) return
@@ -944,9 +976,9 @@ async function syncLibrary() {
       if (dirty) queueSync()
     } else if (changesAtStart !== changeNumber) queueSync()
     else if (snapshot.revision !== revision) applyCloud(snapshot)
-    setSyncStatus('同步成功。')
+    setSyncStatus('同步成功。', 'success')
   } catch (error) {
-    if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。')
+    if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。', 'error')
   } finally {
     clearTimeout(timeout)
     syncing = false
@@ -960,15 +992,23 @@ $('sync-open').onclick = () => {
   $('sync-password').value = ''
   $('sync-new-password').value = $('sync-confirm-password').value = ''
   $('sync-register-confirm').value = ''
+  passwordEditing = false
   $('sync-dialog').showModal()
   renderSyncForm()
   if (session) { setSyncStatus('已连接。'); return }
   setSyncStatus(authMode === 'register' ? '设置账号和至少 6 位密码。' : '输入账号密码即可登录。')
 }
 $('sync-open-mobile').onclick = () => $('sync-open').click()
+$('sync-edit-password').onclick = () => {
+  passwordEditing = !passwordEditing
+  $('sync-new-password').value = $('sync-confirm-password').value = ''
+  renderSyncForm()
+  setSyncStatus(passwordEditing ? '输入新密码并再次确认。' : '已取消修改密码。')
+  if (passwordEditing) $('sync-new-password').focus()
+}
 $('sync-form').onsubmit = async event => {
   event.preventDefault()
-  if (session) { $('sync-change-password').click(); return }
+  if (session) { if (passwordEditing) $('sync-change-password').click(); return }
   const username = $('sync-user').value.trim(), password = $('sync-password').value
   if (!username || !password) { setSyncStatus('请输入账号和密码。'); return }
   if (authMode === 'register' && (!/^[A-Za-z0-9_.-]{3,40}$/.test(username) || password.length < 6 || password.length > 128)) {
@@ -976,21 +1016,24 @@ $('sync-form').onsubmit = async event => {
   }
   if (authMode === 'register' && password !== $('sync-register-confirm').value) { setSyncStatus('两次输入的密码不一致。'); return }
   $('sync-submit').disabled = true
+  $('sync-submit').textContent = authMode === 'register' ? '正在注册…' : '正在登录…'
+  $('sync-form').setAttribute('aria-busy', 'true')
   setSyncStatus(authMode === 'register' ? '正在注册…' : '正在登录…')
   try {
     const result = await accountRequest(authMode === 'register' ? '/register' : '/login', { username, password })
     switchLocalLibrary(result.username)
     session = result.token; key = session; syncUser = result.username
     authMode = 'login'
+    passwordEditing = false
     localStorage.setItem('bili-music-session', session)
     localStorage.setItem('bili-music-account-user', syncUser)
     localStorage.removeItem('bili-music-sync-key')
     $('sync-password').value = ''; $('sync-register-confirm').value = ''
     setConflict(null)
     renderSyncForm()
-    setSyncStatus('已连接，正在同步曲库…')
-  } catch (error) { setSyncStatus(error.message || '登录失败，请检查网络。'); return }
-  finally { $('sync-submit').disabled = false }
+    setSyncStatus('已登录，正在同步曲库…', 'success')
+  } catch (error) { setSyncStatus(error.message || '登录失败，请检查网络。', 'error'); return }
+  finally { $('sync-submit').disabled = false; $('sync-form').removeAttribute('aria-busy'); renderSyncForm() }
   void syncLibrary()
 }
 $('sync-change-password').onclick = async () => {
@@ -999,17 +1042,21 @@ $('sync-change-password').onclick = async () => {
   if (password !== $('sync-confirm-password').value) { setSyncStatus('两次输入的密码不一致。'); return }
   const action = $('sync-change-password')
   action.disabled = true
+  action.textContent = '正在保存…'
   setSyncStatus('正在保存新密码…')
   try {
     await accountRequest('/password', { password }, session)
     $('sync-new-password').value = $('sync-confirm-password').value = ''
-    setSyncStatus(`新密码已保存。现在可以在手机上用账号 ${syncUser} 和新密码登录。`)
-  } catch (error) { setSyncStatus(error.message || '保存失败，请重试。') }
-  finally { action.disabled = false }
+    passwordEditing = false
+    renderSyncForm()
+    setSyncStatus('密码已更新，其他设备可用新密码登录。', 'success')
+  } catch (error) { setSyncStatus(error.message || '保存失败，请重试。', 'error') }
+  finally { action.disabled = false; action.textContent = '保存新密码' }
 }
 $('sync-disconnect').onclick = async () => {
   const oldSession = session
   key = ''; session = ''; syncUser = ''; authMode = 'login'
+  passwordEditing = false
   $('sync-user').value = $('sync-password').value = $('sync-register-confirm').value = ''
   localStorage.removeItem('bili-music-session')
   localStorage.removeItem('bili-music-account-user')
