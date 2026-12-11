@@ -1,7 +1,7 @@
 import { parseLyrics } from './playback.js'
 import YAML from 'yaml'
 
-const client = 'Qiyin/0.3.8 (https://github.com/ziqiangwei-lyf/bili-music-player)'
+const client = 'Qiyin/0.3.9 (https://github.com/ziqiangwei-lyf/bili-music-player)'
 const noise = /(?:hi[ -]?res|无损(?:音质)?|高音质|超高清|超清|高清|\b[248]k\b|\b\d{3,4}p\b|\b\d{2,3}fps\b|\bMV\b|官方|修复版?|完整版|动态歌词|歌词版|纯享版|杜比音效|原版伴奏|原版|\b(?:feat|ft)\.?)/gi
 export const fold = text => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 export const lyricsCacheMatchesDuration = (entry, duration) => !entry?.duration || !Number.isFinite(duration) || Math.abs(entry.duration - duration) <= 3
