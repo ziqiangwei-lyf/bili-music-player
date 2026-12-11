@@ -21,5 +21,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("cannot start Bili Music Player");
+        .expect("cannot start 栖音");
 }
