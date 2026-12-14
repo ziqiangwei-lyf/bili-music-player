@@ -1,4 +1,9 @@
 export const releaseApi = 'https://api.github.com/repos/ziqiangwei-lyf/bili-music-player/releases/latest'
+export const androidReleaseApi = 'https://gitee.com/api/v5/repos/zi-qiangwei/qiyin-releases/releases/latest'
+
+export function updateEndpoint(platform) {
+  return platform === 'Android' ? androidReleaseApi : releaseApi
+}
 
 export function updatePlatform(userAgent) {
   if (/Android/i.test(userAgent)) return 'Android'
@@ -23,7 +28,15 @@ export function availableUpdate(release, current, platform) {
   const filename = `Qiyin_${version}_${platform}.${platform === 'Android' ? 'apk' : 'exe'}`
   const asset = release.assets?.find(item => item.name === filename)
   if (!asset?.browser_download_url) return null
-  return { version, url: asset.browser_download_url, filename, digest: String(asset.digest || '').replace(/^sha256:/, '') }
+  const url = asset.browser_download_url
+  let digest = String(asset.digest || '').replace(/^sha256:/, '')
+  if (platform === 'Android') {
+    // Gitee does not expose an attachment digest. Publish it with the release.
+    if (url !== `https://gitee.com/zi-qiangwei/qiyin-releases/releases/download/v${version}/${filename}`) return null
+    digest = String(release.body || '').match(/^SHA256:\s*([a-fA-F0-9]{64})\s*$/m)?.[1]?.toLowerCase() || ''
+    if (!digest) throw new Error('更新信息缺少安装包校验值，请稍后重试')
+  }
+  return { version, url, filename, digest }
 }
 
 export function updateErrorMessage(error) {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { updatePlatform, newerVersion, availableUpdate } from '../src/updates.js'
+import { updateEndpoint, androidReleaseApi, releaseApi, updatePlatform, newerVersion, availableUpdate } from '../src/updates.js'
 
 test('identify supported update platforms', () => {
   assert.equal(updatePlatform('Mozilla/5.0 (Linux; Android 15)'), 'Android')
@@ -16,10 +16,21 @@ test('compare stable versions numerically', () => {
 })
 
 test('only offer a matching published installer', () => {
-  const release = { tag_name: 'v0.3.10', assets: [{ name: 'Qiyin_0.3.10_Android.apk', browser_download_url: 'https://example.com/android' }] }
+  const release = { tag_name: 'v0.3.10', body: `SHA256: ${'a'.repeat(64)}\r\n`, assets: [{ name: 'Qiyin_0.3.10_Android.apk', browser_download_url: 'https://gitee.com/zi-qiangwei/qiyin-releases/releases/download/v0.3.10/Qiyin_0.3.10_Android.apk' }] }
   assert.equal(availableUpdate(release, '0.3.9', 'Android')?.filename, 'Qiyin_0.3.10_Android.apk')
   assert.equal(availableUpdate(release, '0.3.9', 'Windows'), null)
   assert.equal(availableUpdate({ ...release, draft: true }, '0.3.9', 'Android'), null)
+  assert.equal(availableUpdate(release, '0.3.9', 'Android').digest, 'a'.repeat(64))
+  assert.throws(() => availableUpdate({ ...release, body: '' }, '0.3.9', 'Android'), /校验值/)
+  assert.equal(availableUpdate({ ...release, assets: [{ ...release.assets[0], browser_download_url: 'https://example.com/untrusted.apk' }] }, '0.3.9', 'Android'), null)
+})
+
+test('Android checks the public Gitee release; Windows keeps its existing source', async () => {
+  assert.equal(updateEndpoint('Android'), androidReleaseApi)
+  assert.equal(updateEndpoint('Windows'), releaseApi)
+  const { readFile } = await import('node:fs/promises')
+  const capability = JSON.parse(await readFile(new URL('../src-tauri/capabilities/main.json', import.meta.url)))
+  assert.ok(capability.permissions.find(p => p.identifier === 'http:default').allow.some(p => p.url === androidReleaseApi))
 })
 
 test('update errors include string IPC rejections and missing details', async () => {

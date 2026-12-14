@@ -7,7 +7,7 @@ import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, disp
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
-import { releaseApi, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
+import { updateEndpoint, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
 import { mergePlaylistTracks } from './playlist-actions.js'
 import { changedSongCount } from './sync-summary.js'
 import { version as bundledVersion } from '../package.json'
@@ -1327,14 +1327,15 @@ if (platform) {
     const currentVersion = bundledVersion
     try {
       if (cachedRelease && Date.now() - cachedAt < 5 * 60000) { showUpdate(cachedRelease, currentVersion, manual, true); return }
-      const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Qiyin/${bundledVersion} (${platform})` }, signal: controller.signal })
+      const response = await fetchNative(updateEndpoint(platform), { headers: { Accept: 'application/json', 'User-Agent': `Qiyin/${bundledVersion} (${platform})` }, signal: controller.signal })
       if (!response.ok) {
         const error = new Error(response.status === 403 || response.status === 429 ? '当前网络的更新服务请求被限制，可切换网络后重试' : `版本服务返回 HTTP ${response.status}`)
         error.rateLimited = response.status === 403 || response.status === 429
         throw error
       }
-      cachedRelease = await response.json(); cachedAt = Date.now(); failedChecks = 0
-      showUpdate(cachedRelease, currentVersion, manual)
+      const release = await response.json()
+      showUpdate(release, currentVersion, manual)
+      cachedRelease = release; cachedAt = Date.now(); failedChecks = 0
     } catch (error) {
       if (cachedRelease && availableUpdate(cachedRelease, currentVersion, platform)) showUpdate(cachedRelease, currentVersion, manual, true)
       else {

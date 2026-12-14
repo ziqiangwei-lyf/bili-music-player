@@ -91,7 +91,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
             val args = invoke.parseArgs(UpdateArgs::class.java)
             when (args.action) {
                 "download" -> {
-                    require(Regex("https://github.com/ziqiangwei-lyf/bili-music-player/releases/download/v[0-9.]+/Qiyin_[0-9.]+_Android\\.apk").matches(args.url)) { "无效的更新地址" }
+                    require(Regex("https://gitee.com/zi-qiangwei/qiyin-releases/releases/download/v[0-9.]+/Qiyin_[0-9.]+_Android\\.apk").matches(args.url)) { "无效的更新地址" }
                     require(Regex("[a-fA-F0-9]{64}").matches(args.digest)) { "缺少安装包校验信息，请重新检查更新" }
                     if (phase != "downloading") {
                         activity.getSharedPreferences("qiyin-install", Context.MODE_PRIVATE).edit().clear().apply()
@@ -123,7 +123,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                     var address = source
                     for (redirect in 0..6) {
                         val url = URL(address)
-                        require(url.protocol == "https" && url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "更新下载跳转异常" }
+                        require(url.protocol == "https" && url.port in setOf(-1, 443) && url.userInfo == null && url.host in setOf("gitee.com", "foruda.gitee.com")) { "更新下载跳转异常" }
                         val request = url.openConnection() as HttpURLConnection
                         connection = request
                         activeConnection = request
