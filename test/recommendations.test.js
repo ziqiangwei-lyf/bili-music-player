@@ -1,9 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from '../src/recommendations.js'
+import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch } from '../src/recommendations.js'
 const track=(n,title,extra={})=>({bvid:'BV'+String(n).padStart(10,'0'),title,artist:'音乐作者'+n,...extra})
 const favorite=track(1,'《晴天》-周杰伦'), inList=track(2,'《千本桜》-初音ミク'), recent=track(3,'《稻香》-周杰伦')
 const library={favorites:[favorite],playlists:[{name:'私人歌单',tracks:[inList]}],history:[recent]}
+test('category discovery fetches another page when compilations or seen songs exhaust candidates', async () => {
+ const calls=[], partial=[]
+ const empty={favorites:[],playlists:[],history:[]}
+ const result=await categoryBatch('日语',0,async(_q,page)=>{
+  calls.push(page)
+  return page===1?[track(100,'音乐合集',{seconds:3600})]:Array.from({length:12},(_,i)=>track(110+i,`《新歌${i}》`))
+ },tracks=>filterRecommendations(tracks,empty),{onPartial:tracks=>partial.push(tracks.length)})
+ assert.deepEqual(calls,[1,2]); assert.equal(result.nextPage,2)
+ assert.deepEqual(partial,[1,13]); assert.equal(filterRecommendations(result.tracks,empty).length,12)
+ const controller=new AbortController(); let requested=0
+ await assert.rejects(categoryBatch('欧美',0,async()=>{requested++;controller.abort();return []},t=>t,{signal:controller.signal}),/Aborted/)
+ assert.equal(requested,1)
+})
 test('uses all three library sources and rotates the seed pool without sending playlist names',()=>{
  const seeds=recommendationSeeds(library)
  assert.deepEqual(seeds.map(seed=>seed.reason),['收藏','歌单','最近播放'])
@@ -35,6 +48,10 @@ test('recently shown songs and alternate versions stay excluded across refreshes
  assert.deepEqual(filterRecommendations(candidates,{favorites:[],playlists:[],history:[]},{},160,[shown]).map(t=>t.bvid),[track(72,'').bvid])
  const one=track(80,'周杰伦 - 夜曲 Live')
  assert.equal(filterRecommendations([track(81,'周杰伦 - 夜曲 Cover')],{favorites:[],playlists:[],history:[]},{},160,[one]).length,0)
+})
+test('short compilation clips are excluded alongside long playlists',()=>{
+ const candidates=[track(200,'2026热歌推荐（一）（高潮版）',{seconds:120}),track(201,'抖音热歌片段',{seconds:60}),track(202,'《抓住我》完整版',{seconds:220})]
+ assert.deepEqual(filterRecommendations(candidates,{favorites:[],playlists:[],history:[]}).map(t=>t.bvid),[track(202,'').bvid])
 })
 test('recommendation exposure history is bounded and expires without erasing recent exclusions',async()=>{
  const {recentRecommendationTracks,recommendationCategories}=await import('../src/recommendations.js')
