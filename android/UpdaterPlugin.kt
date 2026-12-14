@@ -2,6 +2,14 @@ package com.robin.bilimusic.sync
 
 import android.app.Activity
 import android.content.Intent
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Proxy
+import android.webkit.WebView
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -30,10 +38,47 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile private var received = 0L
     @Volatile private var total = 0L
     @Volatile private var message = ""
+    @Volatile private var activeConnection: HttpURLConnection? = null
+    @Volatile private var reconnectGeneration = 0
+    private val connectivity get() = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var proxyReceiver: BroadcastReceiver? = null
+    private fun reconnect() {
+        if (phase == "downloading") {
+            reconnectGeneration++
+            message = "线路已切换，正在重新连接并续传"
+            activeConnection?.let { connection -> Thread({ connection.disconnect() }, "qiyin-reconnect").start() }
+        }
+    }
+    private fun networkLabel(): String {
+        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return "网络不可用"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "移动网络"
+            else -> "系统网络"
+        }
+    }
+    override fun load(webView: WebView) {
+        networkCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { reconnect() }
+            override fun onLost(network: Network) { reconnect() }
+        }.also { connectivity.registerDefaultNetworkCallback(it) }
+        proxyReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) { reconnect() }
+        }.also {
+            if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(it, IntentFilter(Proxy.PROXY_CHANGE_ACTION), Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") activity.registerReceiver(it, IntentFilter(Proxy.PROXY_CHANGE_ACTION))
+        }
+    }
+    override fun onDestroy(activity: AppCompatActivity) {
+        networkCallback?.let { connectivity.unregisterNetworkCallback(it) }
+        proxyReceiver?.let { activity.unregisterReceiver(it) }
+    }
     private var waitingForPermission = false
     private val apk get() = File(activity.cacheDir, "updates/qiyin-update.apk")
     private fun result() = JSObject().apply {
-        put("phase", phase); put("received", received); put("total", total); put("message", message)
+        put("phase", phase); put("received", received); put("total", total); put("message", message); put("network", networkLabel())
     }
     @Command
     fun update(invoke: Invoke) {
@@ -49,6 +94,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                 }
                 "install" -> { require(phase == "ready" || phase == "permission" || phase == "installer") { "请先下载更新" }; install() }
+                "reconnect" -> reconnect()
                 "background" -> activity.moveTaskToBack(true)
                 "status" -> {}
                 else -> error("未知的更新操作")
@@ -61,7 +107,9 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         try {
             apk.parentFile!!.mkdirs()
             var completed = false
-            for (attempt in 0..2) {
+            var attempt = 0
+            while (attempt < 3) {
+                val generation = reconnectGeneration
                 var connection: HttpURLConnection? = null
                 try {
                     received = partial.takeIf { it.exists() }?.length() ?: 0L
@@ -72,6 +120,9 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                         require(url.protocol == "https" && url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "更新下载跳转异常" }
                         val request = url.openConnection() as HttpURLConnection
                         connection = request
+                        activeConnection = request
+                        request.useCaches = false
+                        request.setRequestProperty("Connection", "close")
                         request.connectTimeout = 15000; request.readTimeout = 15000; request.instanceFollowRedirects = false
                         request.setRequestProperty("User-Agent", "Qiyin-Android-Updater")
                         request.setRequestProperty("Accept-Encoding", "identity")
@@ -99,6 +150,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                     request.inputStream.use { input -> java.io.FileOutputStream(partial, resumed).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
+                            if (generation != reconnectGeneration) throw java.io.IOException("正在切换下载线路")
                             val size = input.read(buffer); if (size < 0) break
                             received += size
                             require(received <= 150L * 1024 * 1024) { "安装包大小异常" }
@@ -109,10 +161,12 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                     completed = true
                     break
                 } catch (e: Exception) {
+                    if (generation != reconnectGeneration) continue
                     if (attempt == 2 || e is IllegalArgumentException) throw e
-                    message = "网络中断，正在重连（${attempt + 1}/2）"
-                    Thread.sleep(1500L * (attempt + 1))
-                } finally { connection?.disconnect() }
+                    attempt++
+                    message = "网络中断，正在重连（$attempt/2）"
+                    Thread.sleep(1500L * attempt)
+                } finally { connection?.disconnect(); activeConnection = null }
             }
             require(completed) { "下载未完成，请重试" }
             val hash = MessageDigest.getInstance("SHA-256")
