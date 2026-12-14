@@ -28,7 +28,6 @@ if (!build.includes('create("release")')) {
             keyPassword = properties["password"] as String
             storeFile = file(properties["storeFile"] as String)
             storePassword = properties["password"] as String
-            enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
         }
