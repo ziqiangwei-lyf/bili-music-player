@@ -25,3 +25,9 @@ export function availableUpdate(release, current, platform) {
   if (!asset?.browser_download_url) return null
   return { version, url: asset.browser_download_url, filename }
 }
+
+export function updateErrorMessage(error) {
+  if (error?.name === 'AbortError') return '检查超时，请检查网络后重试。'
+  const message = typeof error === 'string' ? error : error?.message
+  return message ? `暂时无法检查更新：${message}` : '暂时无法检查更新，请检查网络后重试。'
+}

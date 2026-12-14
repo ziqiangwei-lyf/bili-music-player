@@ -7,7 +7,8 @@ import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, disp
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
-import { releaseApi, updatePlatform, availableUpdate } from './updates.js'
+import { releaseApi, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
+import { version as bundledVersion } from '../package.json'
 import './style.css'
 
 const $ = id => document.getElementById(id)
@@ -1121,12 +1122,14 @@ for (const element of document.querySelectorAll('[data-icon]')) element.innerHTM
 if (platform) {
   let update = null
   let checking = false
+  let lastCheck = 0
   const dialog = $('update-dialog')
   $('update-open').hidden = false
   $('update-open-mobile').hidden = false
   async function checkUpdate(manual = false) {
     if (checking) return
     checking = true
+    lastCheck = Date.now()
     if (manual) {
       $('sync-dialog').close()
       if (!dialog.open) dialog.showModal()
@@ -1137,17 +1140,22 @@ if (platform) {
     const timeout = setTimeout(() => controller.abort(), 10000)
     try {
       const { getVersion } = await import('@tauri-apps/api/app')
-      const currentVersion = await getVersion()
+      const currentVersion = await getVersion().catch(() => bundledVersion)
       const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json' }, signal: controller.signal })
       if (!response.ok) throw new Error(`检查更新失败（${response.status}）`)
       update = availableUpdate(await response.json(), currentVersion, platform)
+      $('update-open-mobile').textContent = '检查版本更新'
+      $('update-open').textContent = '检查更新'
       if (update) {
         $('update-status').textContent = `发现栖音 ${update.version}。当前版本 ${currentVersion}，点击下载后按系统提示安装；曲库数据会保留。`
         $('update-download').hidden = false
         if (!dialog.open) dialog.showModal()
       } else if (manual) $('update-status').textContent = `栖音 ${currentVersion} 已是最新版本。`
     } catch (error) {
-      if (manual) $('update-status').textContent = error.name === 'AbortError' ? '检查超时，请稍后重试。' : `暂时无法检查更新：${error.message}`
+      const message = updateErrorMessage(error)
+      $('update-open-mobile').textContent = '检查版本更新 · 上次检查失败，可重试'
+      $('update-open').textContent = '更新检查失败 · 重试'
+      if (manual) $('update-status').textContent = message
     } finally { clearTimeout(timeout); checking = false }
   }
   $('update-open').onclick = () => void checkUpdate(true)
@@ -1160,6 +1168,10 @@ if (platform) {
       $('update-status').textContent = platform === 'Android' ? '已打开 APK 下载页。下载完成后，按系统提示安装新版。' : '已打开 Windows 安装包下载页。下载完成后运行安装程序。'
     } catch { $('update-status').textContent = '无法打开下载链接，请稍后重试。' }
   }
+  const checkWhenActive = () => { if (!document.hidden && Date.now() - lastCheck > 60000) void checkUpdate() }
+  window.addEventListener('focus', checkWhenActive)
+  window.addEventListener('online', checkWhenActive)
+  document.addEventListener('visibilitychange', checkWhenActive)
   setTimeout(() => void checkUpdate(), 1800)
 }
 renderCollection()

@@ -5,6 +5,7 @@
     "main"
   ],
   "permissions": [
+    "core:app:allow-version",
     {
       "identifier": "http:default",
       "allow": [

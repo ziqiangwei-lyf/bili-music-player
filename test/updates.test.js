@@ -21,3 +21,18 @@ test('only offer a matching published installer', () => {
   assert.equal(availableUpdate(release, '0.3.9', 'Windows'), null)
   assert.equal(availableUpdate({ ...release, draft: true }, '0.3.9', 'Android'), null)
 })
+
+test('update errors include string IPC rejections and missing details', async () => {
+  const { updateErrorMessage } = await import('../src/updates.js')
+  assert.match(updateErrorMessage('app.version not allowed'), /app.version not allowed/)
+  assert.match(updateErrorMessage(new Error('network failed')), /network failed/)
+  assert.doesNotMatch(updateErrorMessage(undefined), /undefined/)
+  assert.match(updateErrorMessage({ name: 'AbortError' }), /超时/)
+})
+
+test('the native version command is authorized for the main window', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const capability = JSON.parse(await readFile(new URL('../src-tauri/capabilities/main.json', import.meta.url)))
+  assert.ok(capability.windows.includes('main'))
+  assert.ok(capability.permissions.includes('core:app:allow-version'))
+})
