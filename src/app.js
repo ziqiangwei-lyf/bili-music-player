@@ -245,7 +245,7 @@ function renderTransport() {
   $('play').innerHTML = icon(playing ? 'pause' : 'play')
   $('play').setAttribute('aria-label', playing ? '暂停' : '播放')
   $('mode').textContent = modeLabel[mode]
-  $('mode').setAttribute('aria-label', `播放模式：${modeLabel[mode]}`)
+  $('mode').setAttribute('aria-label', `全局播放模式：${modeLabel[mode]}`)
   $('seek').disabled = !ready || !media.duration
   $('volume').disabled = !ready
   $('lyric-retry').disabled = !ready || !media.duration || !!lyricRequest
@@ -435,13 +435,14 @@ function startTrack(nextIndex) {
   renderTransport()
   prepareLyrics(track)
   loadLyrics()
-  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
+  applyPlaybackMode()
   player.play(nextIndex)
 }
 window.addEventListener('listen1-error', event => { $('player-status').textContent = `播放失败：${event.detail}` })
 window.addEventListener('listen1-player', event => {
   const { type, data } = event.detail
   if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
+    applyPlaybackMode()
     pauseRecommendations()
     const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
     if (found >= 0) index = found
@@ -794,11 +795,17 @@ $('play').onclick = () => {
 }
 $('current-favorite').innerHTML = icon('heart')
 $('current-favorite').onclick = () => { if (current()) toggleFavorite(current()) }
+function applyPlaybackMode() {
+  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
+  $('mode').textContent = modeLabel[mode]
+  $('mode').setAttribute('aria-label', `全局播放模式：${modeLabel[mode]}`)
+}
+applyPlaybackMode()
 $('mode').onclick = () => {
   mode = modes[(modes.indexOf(mode) + 1) % modes.length]
   $('mode').textContent = modeLabel[mode]
-  $('mode').setAttribute('aria-label', `播放模式：${modeLabel[mode]}`)
-  player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
+  $('mode').setAttribute('aria-label', `全局播放模式：${modeLabel[mode]}`)
+  applyPlaybackMode()
   localStorage.setItem('bili-music-mode', mode)
 }
 $('seek').oninput = () => {

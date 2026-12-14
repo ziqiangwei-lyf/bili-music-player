@@ -5,12 +5,18 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Build Windows installer when explicitly requested
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows
     name: Windows setup EXE
     runs-on: windows-2025
     steps:
@@ -79,18 +85,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish Android and Windows installers
+    name: Publish Android installer
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, android]
+    needs: [android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: bili-music-windows
-          path: release/windows
       - uses: actions/download-artifact@v4
         with:
           name: bili-music-android
@@ -101,9 +103,7 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           test "$GITHUB_REF_NAME" = "v$version"
-          windows="$(find release/windows -name '*.exe' -print -quit)"
           android="$(find release/android -name '*.apk' -print -quit)"
-          test -n "$windows" && test -n "$android"
-          mv "$windows" "release/Qiyin_${version}_Windows.exe"
+          test -n "$android"
           mv "$android" "release/Qiyin_${version}_Android.apk"
-          gh release create "$GITHUB_REF_NAME" "release/Qiyin_${version}_Windows.exe" "release/Qiyin_${version}_Android.apk" --title "栖音 $version" --generate-notes
+          gh release create "$GITHUB_REF_NAME" "release/Qiyin_${version}_Android.apk" --title "栖音 $version" --generate-notes
