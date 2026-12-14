@@ -17,6 +17,23 @@ test('category discovery fetches another page when compilations or seen songs ex
  await assert.rejects(categoryBatch('欧美',0,async()=>{requested++;controller.abort();return []},t=>t,{signal:controller.signal}),/Aborted/)
  assert.equal(requested,1)
 })
+test('category discovery can preload three future pages instead of stopping after the first twelve', async () => {
+ const calls=[]
+ const result=await categoryBatch('欧美',0,async(_query,page)=>{
+  calls.push(page)
+  return Array.from({length:12},(_,i)=>track(page*100+i,`《Song ${page*100+i}》`))
+ },tracks=>tracks,{minimum:36})
+ assert.deepEqual(calls,[1,2,3]);assert.equal(result.tracks.length,36);assert.equal(result.nextPage,3)
+})
+test('cached batches exclude both video IDs and alternate recordings on consecutive pages',()=>{
+ const empty={favorites:[],playlists:[],history:[]}
+ const first=Array.from({length:12},(_,i)=>track(300+i,`《Song ${i}》`))
+ const pool=[...first,track(400,'《Song 0》现场版'),...Array.from({length:36},(_,i)=>track(500+i,`《Song ${i+12}》`))]
+ const second=filterRecommendations(pool,empty,{},160,first).slice(0,12)
+ const third=filterRecommendations(pool,empty,{},160,[...first,...second]).slice(0,12)
+ assert.equal(second.length,12);assert.equal(third.length,12)
+ assert.equal(new Set([...first,...second,...third].map(t=>t.title.match(/《(.*?)》/)[1])).size,36)
+})
 test('uses all three library sources and rotates the seed pool without sending playlist names',()=>{
  const seeds=recommendationSeeds(library)
  assert.deepEqual(seeds.map(seed=>seed.reason),['收藏','歌单','最近播放'])

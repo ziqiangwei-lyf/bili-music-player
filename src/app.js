@@ -59,7 +59,9 @@ let recommendationSeen = recentRecommendationTracks(readStorage(`${storageKey}:r
 let recommendationCategoryPage = recommendationCache.page || 0
 let recommendationPool = Array.isArray(recommendationCache.tracks) ? recommendationCache.tracks.slice(0, 160) : []
 let recommendationSignature = recommendationCache.signature || '', recommendationUpdated = recommendationCache.updated || 0
-let recommendationRequest = null, recommendationTimer, recommendationPage = 0, recommendationSeedOffset = recommendationCache.seedOffset || 0
+let recommendationDisplayed = Array.isArray(recommendationCache.displayed) ? recommendationCache.displayed.slice(0, 12) : []
+let recommendationWaiting = false, recommendationPrefetchPaused = false
+let recommendationRequest = null, recommendationTimer, recommendationSeedOffset = recommendationCache.seedOffset || 0
 let recommendationLastAttempt = 0, recommendationNote = ''
 let recommendationAttempts = {}
 const savedVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
@@ -564,10 +566,11 @@ function pauseRecommendations() {
   recommendationRequest?.abort()
   recommendationRequest = null
 }
-let recommendationFilterSeen, recommendationFiltered = [], recommendationFilterPool, recommendationFilterLibrary, recommendationFilterMetadata, recommendationFilterChange = -1
+let recommendationFilterDisplayed, recommendationFilterSeen, recommendationFiltered = [], recommendationFilterPool, recommendationFilterLibrary, recommendationFilterMetadata, recommendationFilterChange = -1
 function recommendationTracks() {
-  if (recommendationFilterSeen !== recommendationSeen || recommendationFilterPool !== recommendationPool || recommendationFilterLibrary !== library || recommendationFilterMetadata !== lyricCache || recommendationFilterChange !== changeNumber) {
-    recommendationFiltered = filterRecommendations(recommendationPool, library, lyricCache, 160, recommendationSeen.map(item => item.track))
+  if (recommendationFilterDisplayed !== recommendationDisplayed || recommendationFilterSeen !== recommendationSeen || recommendationFilterPool !== recommendationPool || recommendationFilterLibrary !== library || recommendationFilterMetadata !== lyricCache || recommendationFilterChange !== changeNumber) {
+    recommendationFiltered = filterRecommendations(recommendationPool, library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed])
+    recommendationFilterDisplayed = recommendationDisplayed
     recommendationFilterSeen = recommendationSeen; recommendationFilterPool = recommendationPool; recommendationFilterLibrary = library; recommendationFilterMetadata = lyricCache; recommendationFilterChange = changeNumber
   }
   return recommendationFiltered
@@ -584,7 +587,8 @@ for (const [key, category] of Object.entries(recommendationCategories)) {
     recommendationPool = Array.isArray(cached.tracks) ? cached.tracks : []
     recommendationSignature = cached.signature || ''; recommendationUpdated = cached.updated || 0
     recommendationCategoryPage = cached.page || 0; recommendationSeedOffset = cached.seedOffset || 0
-    recommendationPage = 0; recommendationNote = ''
+    recommendationDisplayed = Array.isArray(cached.displayed) ? cached.displayed.slice(0, 12) : []
+    recommendationWaiting = false; recommendationPrefetchPaused = false; recommendationNote = ''
     for (const item of $('recommendation-categories').children) item.setAttribute('aria-pressed', String(item === control))
     renderRecommendations(); scheduleRecommendations(0)
   })
@@ -594,12 +598,12 @@ for (const [key, category] of Object.entries(recommendationCategories)) {
 function renderRecommendations() {
   if (tab !== 'discover' || query) return
   const seeds = recommendationSeeds(library)
-  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
-  const tracks = all.slice(start, start + 12)
+  if (!recommendationDisplayed.length && recommendationTracks().length >= 12) advanceRecommendations(false)
+  const tracks = recommendationDisplayed, pending = recommendationTracks().length
   $('recommendation-play').disabled = !tracks.length
-  $('recommendation-refresh').disabled = (recommendationCategory === 'personal' && !seeds.length) || !!recommendationRequest
+  $('recommendation-refresh').disabled = (recommendationCategory === 'personal' && !seeds.length) || (!pending && !!recommendationRequest)
   $('recommendation-status').textContent = recommendationCategory === 'personal' && !seeds.length ? '收藏歌曲、创建歌单或开始播放，让推荐更懂你。' : recommendationNote ||
-    (recommendationRequest ? '正在后台寻找新的歌曲…' : all.length ? recommendationCategory === 'personal' ? '根据你的收藏、歌单和最近播放 · 为你发现新的声音' : `${recommendationCategories[recommendationCategory].label} · 包含原唱、翻唱与现场版本` : '正在准备你的专属推荐…')
+    (tracks.length ? `${recommendationCategories[recommendationCategory].label} · 后续已缓存 ${Math.floor(pending / 12)} 批${recommendationRequest ? ' · 正在补充' : ''}` : recommendationRequest ? '正在后台寻找新的歌曲…' : '正在准备你的专属推荐…')
   $('recommendation-list').replaceChildren(...tracks.map((track, position) => {
     const item = node('li', 'recommendation-card')
     const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
@@ -638,94 +642,96 @@ function playRecommendations(tracks, position = 0) {
   player.setNewPlaylist(queue.map(toListen1))
   startTrack(position)
 }
+function cacheRecommendations() {
+  try { localStorage.setItem(recommendationStorageKey, JSON.stringify({ signature: recommendationSignature, updated: recommendationUpdated, tracks: recommendationTracks(), displayed: recommendationDisplayed, page: recommendationCategoryPage, seedOffset: recommendationSeedOffset })) } catch { /* Keep the in-memory cache when storage is full. */ }
+}
+function stageRecommendations(tracks) {
+  recommendationPool = filterRecommendations([...recommendationPool, ...tracks], library, lyricCache, 160,
+    [...recommendationSeen.map(item => item.track), ...recommendationDisplayed])
+}
+function advanceRecommendations(remember = true) {
+  const next = recommendationTracks().slice(0, 12)
+  if (!next.length) return false
+  if (remember) rememberRecommendations()
+  recommendationDisplayed = next
+  recommendationWaiting = false
+  recommendationNote = ''
+  cacheRecommendations()
+  return true
+}
 function scheduleRecommendations(delay = 1500) {
   clearTimeout(recommendationTimer)
   if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
-  const signature = recommendationCategory === 'personal' ? librarySignature(library) : recommendationCategory
-  if (!signature || (signature === recommendationSignature && Date.now() - recommendationUpdated < 6 * 3600000 && recommendationTracks().length)) return
-  if (Date.now() - recommendationLastAttempt < 30000) {
-    recommendationTimer = setTimeout(scheduleRecommendations, 30100 - (Date.now() - recommendationLastAttempt))
-    return
-  }
-  recommendationTimer = setTimeout(() => void loadRecommendations(), typeof delay === 'number' ? delay : 1500)
+  if (recommendationCategory === 'personal' && !recommendationSeeds(library).length) return
+  if (recommendationDisplayed.length && recommendationTracks().length >= 36) return
+  if (recommendationPrefetchPaused && delay !== 0) return
+  const wait = delay === 0 ? 0 : Math.max(typeof delay === 'number' ? delay : 1500, 5000 - (Date.now() - recommendationLastAttempt))
+  recommendationTimer = setTimeout(() => void loadRecommendations(), wait)
 }
 async function loadRecommendations() {
-  if (!recommendationsVisible() || $('keyword').value.trim() || (current() && !media?.ready)) return
+  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
   let seeds = recommendationSeeds(library, recommendationSeedOffset)
   if (recommendationCategory === 'personal' && recommendationSeen.length) {
     const extras = recommendationSeen.slice(-12).reverse().filter(item => !seeds.some(seed => seed.track.bvid === item.track.bvid)).slice(0, 2).map(item => ({ track: item.track, reason: '相似音乐' }))
     seeds = [...seeds.slice(0, 4 - extras.length), ...extras]
   }
   if (recommendationCategory === 'personal' && !seeds.length) { renderRecommendations(); return }
-  const signature = recommendationCategory === 'personal' ? librarySignature(library) : recommendationCategory, controller = new AbortController()
-  const hadRecommendations = recommendationPool.length > 0
+  const controller = new AbortController()
+  const before = recommendationDisplayed.length + recommendationTracks().length
   recommendationRequest = controller; recommendationLastAttempt = Date.now(); recommendationAttempts[recommendationCategory] = recommendationLastAttempt; recommendationNote = ''
   renderRecommendations()
+  const partial = tracks => {
+    if (recommendationRequest !== controller || controller.signal.aborted) return
+    stageRecommendations(tracks)
+    renderRecommendations()
+  }
   const timer = setTimeout(() => controller.abort(), 10000)
   try {
-    const found = recommendationCategory === 'personal' ? await recommendationBatch(seeds, relatedMusic, { signal: controller.signal, onPartial: tracks => {
-      if (recommendationRequest !== controller || controller.signal.aborted || hadRecommendations) return
-      recommendationPool = tracks
-      renderRecommendations()
-    } }) : await categoryBatch(recommendationCategories[recommendationCategory].query, recommendationCategoryPage, categoryMusic,
-      tracks => filterRecommendations(tracks, library, lyricCache, 160, recommendationSeen.map(item => item.track)), {
-        signal: controller.signal, onPartial: tracks => {
-          if (recommendationRequest !== controller || controller.signal.aborted) return
-          recommendationPool = tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))
-          renderRecommendations()
-        },
-      })
+    const found = recommendationCategory === 'personal' ? await recommendationBatch(seeds, relatedMusic, { signal: controller.signal, onPartial: partial }) :
+      await categoryBatch(recommendationCategories[recommendationCategory].query, recommendationCategoryPage, categoryMusic,
+        tracks => filterRecommendations(tracks, library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed]), {
+          signal: controller.signal, minimum: 36,
+          onPartial: tracks => partial(tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))),
+        })
+    if (recommendationRequest !== controller || controller.signal.aborted) return
     if (recommendationCategory !== 'personal') {
       recommendationCategoryPage = found.nextPage
       found.tracks = found.tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))
     }
-    if (recommendationRequest !== controller || controller.signal.aborted) return
-    recommendationPool = found.tracks.slice(0, 160); recommendationSignature = signature; recommendationUpdated = Date.now()
-    recommendationSeedOffset += seeds.length
-    recommendationNote = recommendationTracks().length ? (found.failed ? '已为你保留可用推荐，部分来源暂时未响应。' : '') : '暂时没有更多未展示的歌曲，可切换分类，或稍后重试。'
-    try { localStorage.setItem(recommendationStorageKey, JSON.stringify({ signature, updated: recommendationUpdated, tracks: recommendationPool, page: recommendationCategoryPage, seedOffset: recommendationSeedOffset })) } catch { /* Continue with the in-memory cache. */ }
+    stageRecommendations(found.tracks)
+    recommendationPrefetchPaused = recommendationDisplayed.length + recommendationTracks().length <= before
+    if (!recommendationDisplayed.length || recommendationWaiting) advanceRecommendations()
+    recommendationSignature = recommendationCategory === 'personal' ? librarySignature(library) : recommendationCategory
+    recommendationUpdated = Date.now(); recommendationSeedOffset += seeds.length
+    if (recommendationWaiting) recommendationNote = '暂时没有新的不重复歌曲，当前这一批已保留，可稍后重试或切换分类。'
+    cacheRecommendations()
   } catch (error) {
-    if (recommendationRequest === controller) recommendationNote = controller.signal.aborted ? '推荐加载超时，可点击换一批重试。' : error.message
+    if (recommendationRequest === controller) {
+      recommendationPrefetchPaused = true
+      recommendationNote = controller.signal.aborted ? '推荐缓存超时，已有歌曲仍可播放，可点击换一批重试。' : error.message
+    }
   } finally {
     clearTimeout(timer)
-    if (recommendationRequest === controller) { recommendationRequest = null; renderRecommendations() }
+    if (recommendationRequest === controller) {
+      recommendationRequest = null; recommendationWaiting = false
+      renderRecommendations(); scheduleRecommendations()
+    }
   }
 }
 function rememberRecommendations() {
-  if (tab !== 'discover' || query) return
-  const shown = recommendationTracks().slice(0, 12)
-  if (!shown.length) return
-  recommendationSeen = recentRecommendationTracks([...recommendationSeen, ...shown.map(track => ({ track, at: Date.now() }))])
+  if (tab !== 'discover' || query || !recommendationDisplayed.length) return
+  recommendationSeen = recentRecommendationTracks([...recommendationSeen, ...recommendationDisplayed.map(track => ({ track, at: Date.now() }))])
   try { localStorage.setItem(`${storageKey}:recommendation-seen`, JSON.stringify(recommendationSeen)) } catch { /* Keep session exclusions if storage is full. */ }
 }
-window.addEventListener('pagehide', rememberRecommendations)
-$('recommendation-play').onclick = () => {
-  const all = recommendationTracks(), start = (recommendationPage * 12) % (all.length || 1)
-  playRecommendations(all.slice(start, start + 12))
-}
+window.addEventListener('pagehide', () => { rememberRecommendations(); cacheRecommendations() })
+$('recommendation-play').onclick = () => playRecommendations(recommendationDisplayed)
 $('recommendation-refresh').onclick = () => {
-  const list = $('recommendation-list')
-  list.parentElement.querySelector('.previous-batch')?.remove()
-  const old = list.cloneNode(true)
-  old.removeAttribute('id'); old.classList.add('previous-batch'); old.setAttribute('aria-hidden', 'true'); old.inert = true
-  list.parentElement.append(old)
-  rememberRecommendations()
-  recommendationPage = 0
-  recommendationNote = recommendationTracks().length ? '' : '这批候选已看完，正在准备新歌曲；也可以先切换分类。'
-  renderRecommendations()
-  animateRecommendationSlide(old)
-  if (!recommendationTracks().length) {
-    recommendationUpdated = 0
-    scheduleRecommendations()
+  if (!advanceRecommendations()) {
+    recommendationWaiting = true
+    recommendationPrefetchPaused = false
+    recommendationNote = '正在准备下一批不重复的歌曲，当前这一批仍可播放。'
   }
-}
-function animateRecommendationSlide(old) {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { old.remove(); return }
-  const list = $('recommendation-list')
-  list.getAnimations().forEach(animation => animation.cancel())
-  const options = { duration: 420, easing: 'cubic-bezier(.22,.61,.36,1)' }
-  old.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-100%)' }], options).finished.then(() => old.remove(), () => old.remove())
-  list.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], options)
+  renderRecommendations(); scheduleRecommendations(0)
 }
 $('keyword').addEventListener('input', () => { pauseRecommendations(); if (!$('keyword').value.trim()) scheduleRecommendations() })
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseRecommendations(); else scheduleRecommendations() })
@@ -1086,7 +1092,9 @@ function switchLocalLibrary(username) {
   recommendationUpdated = recommendations.updated || 0
   recommendationCategoryPage = recommendations.page || 0
   recommendationSeedOffset = recommendations.seedOffset || 0
-  recommendationLastAttempt = 0; recommendationAttempts = {}; recommendationNote = ''; recommendationPage = 0
+  recommendationDisplayed = Array.isArray(recommendations.displayed) ? recommendations.displayed.slice(0, 12) : []
+  recommendationWaiting = false; recommendationPrefetchPaused = false
+  recommendationLastAttempt = 0; recommendationAttempts = {}; recommendationNote = ''
   selectedPlaylist = null
   persist()
   renderTransport()

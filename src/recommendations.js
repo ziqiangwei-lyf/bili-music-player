@@ -107,7 +107,7 @@ export const recommendationCategories = {
   korean: { label: '韩语', query: '韩语 KPOP 歌曲 单曲' },
   douyin: { label: '抖音热歌', query: '抖音 热歌 单曲' },
 }
-export async function categoryBatch(query, page, fetchCategory, select, { signal, onPartial = () => {} } = {}) {
+export async function categoryBatch(query, page, fetchCategory, select, { signal, onPartial = () => {}, minimum = 12 } = {}) {
   const tracks = []
   let nextPage = page
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -117,7 +117,7 @@ export async function categoryBatch(query, page, fetchCategory, select, { signal
     nextPage++
     tracks.push(...found)
     onPartial(tracks.slice())
-    if (select(tracks).length >= 12 || !found.length) break
+    if (select(tracks).length >= minimum || !found.length) break
   }
   return { tracks, nextPage, failed: 0 }
 }
