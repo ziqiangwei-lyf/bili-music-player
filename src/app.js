@@ -319,7 +319,10 @@ function renderLyrics() {
     if (!text) { const gap = node('span', 'lyric-gap'); gap.setAttribute('aria-hidden', 'true'); return gap }
     const item = button('', () => { lyricScrollUntil = 0; seekTo(Math.max(0, line.at - lyricOffset())) })
     item.className = 'lyric-line'; item.setAttribute('aria-label', `跳转至 ${formatTime(line.at)} ${text}`)
-    item.append(node('span', 'lyric-ink', text))
+    const ink = node('span', 'lyric-ink')
+    ink.setAttribute('aria-hidden', 'true')
+    ink.append(...Array.from(text, character => node('span', 'lyric-character', character)))
+    item.append(ink)
     return item
   }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', displayLyricText(text, preserveJapanese))) :
     [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
@@ -337,7 +340,9 @@ function updateLyrics(seconds, force = false) {
       $('lyrics').children[next].setAttribute('aria-current', 'true')
     }
   }
-  $('lyrics').children[next]?.style.setProperty('--lyric-fill', `${lyricFill(lines[next], lyricSeconds, lines[next + 1]?.at, media?.duration)}%`)
+  const characters = $('lyrics').children[next]?.querySelectorAll('.lyric-character') || []
+  const filled = lyricFill(lines[next], lyricSeconds, lines[next + 1]?.at, media?.duration) * characters.length / 100
+  characters.forEach((character, index) => character.style.setProperty('--character-fill', `${Math.max(0, Math.min(1, filled - index)) * 100}%`))
   if (next === activeLyric && !force && (!lyricScrollUntil || Date.now() < lyricScrollUntil)) return
   if (lyricScrollUntil && Date.now() >= lyricScrollUntil) lyricScrollUntil = 0
   activeLyric = next
