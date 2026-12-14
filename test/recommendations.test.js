@@ -28,3 +28,18 @@ test('loads serially, interleaves sources and preserves partial results after on
  assert.equal(max,1);assert.equal(result.failed,1);assert.equal(updates,2)
  assert.deepEqual(result.tracks.map(t=>t.recommendation.source),['收藏','最近播放'])
 })
+
+test('recently shown songs and alternate versions stay excluded across refreshes',()=>{
+ const shown=track(70,'《花海》-周杰伦')
+ const candidates=[shown,track(71,'《花海》现场版'),track(72,'《夜曲》-周杰伦')]
+ assert.deepEqual(filterRecommendations(candidates,{favorites:[],playlists:[],history:[]},{},160,[shown]).map(t=>t.bvid),[track(72,'').bvid])
+ const one=track(80,'周杰伦 - 夜曲 Live')
+ assert.equal(filterRecommendations([track(81,'周杰伦 - 夜曲 Cover')],{favorites:[],playlists:[],history:[]},{},160,[one]).length,0)
+})
+test('recommendation exposure history is bounded and expires without erasing recent exclusions',async()=>{
+ const {recentRecommendationTracks,recommendationCategories}=await import('../src/recommendations.js')
+ const now=Date.now(),expired={track:track(90,'expired'),at:now-15*86400000},fresh={track:track(91,'new'),at:now}
+ assert.deepEqual(recentRecommendationTracks([expired,fresh],now),[fresh])
+ assert.equal(recentRecommendationTracks(Array.from({length:700},(_,i)=>({track:track(100+i,'new'),at:now})),now).length,600)
+ assert.equal(Object.keys(recommendationCategories).length,6)
+})
