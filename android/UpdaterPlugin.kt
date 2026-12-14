@@ -57,46 +57,76 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) { invoke.reject(e.message ?: "更新操作失败") }
     }
     private fun download(source: String, digest: String) {
+        val partial = File(apk.parentFile, "$digest.part.apk")
         try {
             apk.parentFile!!.mkdirs()
-            val partial = File(apk.parentFile, "download.part")
-            var address = source
-            var connection: HttpURLConnection? = null
-            for (redirect in 0..6) {
-                val url = URL(address)
-                require(url.protocol == "https" && url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "更新下载跳转异常" }
-                val request = url.openConnection() as HttpURLConnection
-                request.connectTimeout = 15000; request.readTimeout = 20000; request.instanceFollowRedirects = false
-                request.setRequestProperty("User-Agent", "Qiyin-Android-Updater")
-                val code = request.responseCode
-                if (code in 300..399) {
-                    address = URL(url, request.getHeaderField("Location") ?: error("缺少下载跳转地址")).toString()
-                    request.disconnect()
-                } else { require(code == 200) { "下载失败（HTTP $code）" }; connection = request; break }
-            }
-            val request = connection ?: error("下载跳转次数过多")
-            try {
-                total = request.contentLengthLong
-                require(total <= 150L * 1024 * 1024) { "安装包大小异常" }
-                val hash = MessageDigest.getInstance("SHA-256")
-                request.inputStream.use { input -> partial.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val size = input.read(buffer); if (size < 0) break
-                        received += size
-                        require(received <= 150L * 1024 * 1024) { "安装包大小异常" }
-                        output.write(buffer, 0, size); hash.update(buffer, 0, size)
+            var completed = false
+            for (attempt in 0..2) {
+                var connection: HttpURLConnection? = null
+                try {
+                    received = partial.takeIf { it.exists() }?.length() ?: 0L
+                    val offset = received
+                    var address = source
+                    for (redirect in 0..6) {
+                        val url = URL(address)
+                        require(url.protocol == "https" && url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "更新下载跳转异常" }
+                        val request = url.openConnection() as HttpURLConnection
+                        connection = request
+                        request.connectTimeout = 15000; request.readTimeout = 15000; request.instanceFollowRedirects = false
+                        request.setRequestProperty("User-Agent", "Qiyin-Android-Updater")
+                        request.setRequestProperty("Accept-Encoding", "identity")
+                        if (offset > 0) request.setRequestProperty("Range", "bytes=$offset-")
+                        val code = request.responseCode
+                        if (code == 416 && offset > 0) {
+                            partial.delete(); received = 0
+                            throw java.io.IOException("正在重新确认下载文件")
+                        }
+                        if (code in 300..399) {
+                            address = URL(url, request.getHeaderField("Location") ?: error("缺少下载跳转地址")).toString()
+                            request.disconnect(); connection = null
+                        } else {
+                            require(code == 200 || code == 206) { "下载失败（HTTP $code）" }
+                            break
+                        }
                     }
-                } }
-                require(total <= 0 || received == total) { "下载不完整，请重试" }
-                val actual = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                require(actual.equals(digest, true)) { "安装包校验失败，请重试" }
-                checkPackage(partial)
-                if (apk.exists()) apk.delete()
-                require(partial.renameTo(apk)) { "无法保存更新文件" }
-                phase = "ready"
-            } finally { request.disconnect() }
-        } catch (e: Exception) { phase = "error"; message = e.message ?: "下载失败" }
+                    val request = connection ?: error("下载跳转次数过多")
+                    val resumed = request.responseCode == 206 && offset > 0
+                    if (resumed) require(request.getHeaderField("Content-Range")?.startsWith("bytes $offset-") == true) { "断点续传响应异常" }
+                    if (!resumed) received = 0
+                    total = request.contentLengthLong.let { if (it > 0) it + received else 0L }
+                    require(total <= 150L * 1024 * 1024) { "安装包大小异常" }
+                    message = if (resumed) "正在继续下载" else ""
+                    request.inputStream.use { input -> java.io.FileOutputStream(partial, resumed).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val size = input.read(buffer); if (size < 0) break
+                            received += size
+                            require(received <= 150L * 1024 * 1024) { "安装包大小异常" }
+                            output.write(buffer, 0, size)
+                        }
+                    } }
+                    require(total <= 0 || received == total) { "下载中断，正在重连" }
+                    completed = true
+                    break
+                } catch (e: Exception) {
+                    if (attempt == 2 || e is IllegalArgumentException) throw e
+                    message = "网络中断，正在重连（${attempt + 1}/2）"
+                    Thread.sleep(1500L * (attempt + 1))
+                } finally { connection?.disconnect() }
+            }
+            require(completed) { "下载未完成，请重试" }
+            val hash = MessageDigest.getInstance("SHA-256")
+            partial.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) { val size = input.read(buffer); if (size < 0) break; hash.update(buffer, 0, size) }
+            }
+            val actual = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            if (!actual.equals(digest, true)) { partial.delete(); error("安装包校验失败，请重新下载") }
+            checkPackage(partial)
+            if (apk.exists()) apk.delete()
+            require(partial.renameTo(apk)) { "无法保存更新文件" }
+            phase = "ready"; message = ""
+        } catch (e: Exception) { phase = "error"; message = e.message ?: "下载失败，可切换网络后重试，已下载内容会保留" }
     }
     @Suppress("DEPRECATION")
     private fun checkPackage(file: File) {
