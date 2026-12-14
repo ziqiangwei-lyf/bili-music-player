@@ -1400,7 +1400,7 @@ if (platform) {
           $('update-progress').value = 1
           $('update-status').textContent = '下载及安全校验完成，正在打开系统安装界面…'
           const result = await invoke('android_update', { action: 'install' })
-          if (result.phase === 'permission') $('update-status').textContent = '请允许栖音安装应用。授权返回后会自动打开安装界面。'
+          $('update-status').textContent = result.phase === 'permission' ? '请允许栖音安装应用。授权返回后会自动打开安装界面。' : '下载校验完成，正在交给系统准备安装确认页面…'
           break
         }
         await new Promise(resolve => setTimeout(resolve, 500))
@@ -1413,6 +1413,16 @@ if (platform) {
       $('update-download').textContent = installationReady ? '继续安装' : '重新下载'
     }
   }
+  window.addEventListener('focus', async () => {
+    if (!installationReady || platform !== 'Android') return
+    try {
+      const state = await invoke('android_update', { action: 'status' })
+      if (state.phase === 'error') {
+        $('update-status').textContent = state.message || '系统安装失败，请重试'
+        if (!dialog.open) dialog.showModal()
+      }
+    } catch { /* The next explicit installation attempt still reports its error. */ }
+  })
   const checkWhenActive = () => { if (!document.hidden && Date.now() - lastCheck > (failedChecks ? 10000 : 60000)) void checkUpdate() }
   window.addEventListener('focus', checkWhenActive)
   window.addEventListener('online', checkWhenActive)

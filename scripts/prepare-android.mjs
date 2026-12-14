@@ -7,6 +7,7 @@ if (!xml.includes('android.permission.ACCESS_NETWORK_STATE')) xml = xml.replace(
 if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) xml = xml.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><application')
 if (!xml.includes('android:enableOnBackInvokedCallback')) xml = xml.replace('<application', '<application android:enableOnBackInvokedCallback="true"')
 if (!xml.includes('${applicationId}.updates')) xml = xml.replace('</application>', `<provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>`)
+if (!xml.includes('UpdateInstallReceiver')) xml = xml.replace('</application>', '<receiver android:name="com.robin.bilimusic.sync.UpdateInstallReceiver" android:exported="false"/></application>')
 await writeFile(manifest, xml)
 await mkdir(new URL('res/xml/', base), { recursive: true })
 await writeFile(new URL('res/xml/network_security_config.xml', base), `<?xml version="1.0" encoding="utf-8"?>
@@ -45,3 +46,5 @@ await writeFile(new URL('res/xml/update_paths.xml', base), '<paths xmlns:android
 const nativeDir = new URL('java/com/robin/bilimusic/sync/', base)
 await mkdir(nativeDir, { recursive: true })
 await writeFile(new URL('UpdaterPlugin.kt', nativeDir), await readFile(new URL('../android/UpdaterPlugin.kt', import.meta.url), 'utf8'))
+
+await writeFile(new URL('UpdateInstallReceiver.kt', nativeDir), await readFile(new URL('../android/UpdateInstallReceiver.kt', import.meta.url), 'utf8'))
