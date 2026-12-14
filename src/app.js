@@ -2,7 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { songTitle } from './track-title.js'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, categoryMusic, toListen1, coverUrl, player } from './listen1.js'
-import { lyricFill, lyricIndex, seekWithoutRestart } from './playback.js'
+import { lyricFill, lyricIndex, seekWithoutRestart, hasWordTimings, audioTime } from './playback.js'
 import { createLyricsLookup, lyricsCacheMatchesDuration } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
@@ -268,7 +268,8 @@ function renderTransport() {
   renderCurrentFavorite()
   $('previous').disabled = !active
   $('next').disabled = !active
-  $('play').disabled = !ready
+  $('play').disabled = !active
+  $('play').title = active && !ready ? '重新加载这首歌' : media?.paused ? '播放' : '暂停'
   const playing = ready && !media.paused && !media.ended
   $('play').innerHTML = icon(playing ? 'pause' : 'play')
   $('play').setAttribute('aria-label', playing ? '暂停' : '播放')
@@ -290,7 +291,7 @@ function prepareLyrics(track) {
   lyricRequest?.abort(); lyricRequest = null
   lyricTrackId = track.bvid
   lyricEntry = lyricCache[track.bvid] || null
-  lyricAttempted = !!lyricEntry?.wordTimingChecked
+  lyricAttempted = lyricEntry?.timingVersion === 2
   lyricScrollUntil = 0
   lyricMessage = '正在读取音频信息以匹配歌词…'
   renderLyrics()
@@ -335,9 +336,9 @@ function renderLyrics() {
   $('lyric-retry').hidden = !!lyricRequest || !current()
   $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
   $('lyric-adjust').hidden = !lines.length
-  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : '已同步'
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐行时间轴'
   $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
-    `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist}${lines.length ? '' : ' · 暂无此版本的逐行时间轴'}` : lyricMessage
+    `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist} · ${lines.some(hasWordTimings) ? '逐字时间轴' : lines.length ? '逐行时间轴' : '未找到同版本时间轴'}` : lyricMessage
   if (lyricEntry && !preserveJapanese && (lines.length || lyricEntry.plain) && !simplifiedLyricsReady()) {
     $('lyrics').replaceChildren(node('p', 'muted lyric-empty', '正在整理歌词…'))
     void prepareSimplifiedLyrics().then(() => { renderLyrics(); updateLyrics(media?.currentTime || 0, true) })
@@ -388,7 +389,7 @@ for (const [id, step] of [['lyric-earlier', .5], ['lyric-later', -.5]]) $(id).on
   if (!bvid) return
   lyricOffsets[bvid] = Math.max(-15, Math.min(15, Math.round((lyricOffset() + step) * 2) / 2))
   localStorage.setItem('bili-music-lyric-offsets-v1', JSON.stringify(lyricOffsets))
-  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : '已同步'
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐行时间轴'
   updateLyrics(media?.currentTime || 0, true)
 }
 let coverBvid
@@ -475,6 +476,17 @@ mobileLayout.addEventListener('change', () => {
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
 })
+let playbackTimer
+function watchPlayback() {
+  clearTimeout(playbackTimer)
+  const bvid = current()?.bvid
+  playbackTimer = setTimeout(() => {
+    if (current()?.bvid === bvid && !media?.ready) {
+      $('player-status').textContent = '音频加载超时，点击底部播放按钮重试。'
+      renderTransport()
+    }
+  }, 20000)
+}
 function startTrack(nextIndex) {
   if (!queue[nextIndex]) return
   index = nextIndex
@@ -490,6 +502,7 @@ function startTrack(nextIndex) {
   prepareLyrics(track)
   loadLyrics()
   applyPlaybackMode()
+  watchPlayback()
   player.play(nextIndex)
 }
 window.addEventListener('listen1-error', event => { $('player-status').textContent = `播放失败：${event.detail}` })
@@ -502,6 +515,7 @@ window.addEventListener('listen1-player', event => {
     if (found >= 0) index = found
     document.querySelectorAll('.track').forEach((row, position) => row.classList.toggle('is-current', visibleTracks()[position]?.bvid === current()?.bvid))
     media = null
+    watchPlayback()
     renderNowTrack(current())
     $('source-link').href = videoPage(current()?.bvid || '')
     prepareLyrics(current())
@@ -511,9 +525,11 @@ window.addEventListener('listen1-player', event => {
     $('player-status').textContent = '此曲暂时无法播放，请重试或打开原视频。'
   }
   if (type !== 'BG_PLAYER:PLAY_STATE' && type !== 'BG_PLAYER:FRAME_UPDATE') return
+  if (!current() || toListen1(current()).id !== player.currentAudio?.id) return
   const howl = player.currentHowl
   media = { ready: howl?.state() === 'loaded', paused: !player.playing, ended: false,
-    currentTime: typeof howl?.seek() === 'number' ? howl.seek() : 0, duration: howl?.duration() || 0 }
+    currentTime: audioTime(player), duration: howl?.duration() || 0 }
+  if (media.ready) clearTimeout(playbackTimer)
   if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing' && current()) {
     $('player-status').textContent = ''
     const track = current()
@@ -525,6 +541,20 @@ window.addEventListener('listen1-player', event => {
   loadLyrics()
   updateLyrics(media.currentTime)
 })
+
+let lyricFrame = null
+function animateLyrics() {
+  if (lyricFrame !== null) return
+  const tick = () => {
+    lyricFrame = null
+    if (document.hidden || !current() || !media?.ready || !player.playing) return
+    updateLyrics(audioTime(player))
+    lyricFrame = requestAnimationFrame(tick)
+  }
+  lyricFrame = requestAnimationFrame(tick)
+}
+window.addEventListener('listen1-player', animateLyrics)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) animateLyrics() })
 
 function recommendationsVisible() {
   return tab === 'discover' && !query && !request && !document.hidden && !document.body.classList.contains('show-now-playing')
@@ -952,6 +982,12 @@ $('next').innerHTML = icon('next')
 $('previous').onclick = () => player.skip('prev')
 $('next').onclick = () => player.skip('next')
 $('play').onclick = () => {
+  if (current() && !media?.ready) {
+    const track = player.currentAudio
+    track?.howl?.unload()
+    if (track) { track.howl = null; delete player._media_uri_list[track.id] }
+    startTrack(index); return
+  }
   command(media?.paused ? 'play' : 'pause')
 }
 $('current-favorite').innerHTML = icon('heart')
@@ -1029,8 +1065,15 @@ function switchLocalLibrary(username) {
   persist()
   pauseRecommendations()
   player.pause()
-  player.setNewPlaylist([])
+  player.stopAll(); window.Howler.unload(); player.playlist = []; player.index = -1
   queue = []; index = -1; media = null
+  clearTimeout(playbackTimer)
+  lyricRequest?.abort(); lyricRequest = null; lyricTrackId = null; lyricEntry = null; lyricAttempted = false
+  lyricMessage = '播放歌曲后自动匹配歌词'; renderLyrics()
+  $('player-status').textContent = ''; $('source-link').hidden = true
+  $('now-track-title').textContent = '音乐，让片刻有了回响'; $('now-track-artist').textContent = '选一首喜欢的歌，戴上耳机'
+  coverBvid = null
+  for (const id of ['now-cover', 'dock-cover']) $(id).src = '/cover-placeholder.svg'
   setNowOpen(false, false)
   storageKey = nextKey
   const saved = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
@@ -1167,7 +1210,7 @@ async function syncLibrary() {
         localStorage.removeItem('bili-music-account-user')
         syncUser = ''; authMode = 'login'
         $('sync-user').value = $('sync-password').value = $('sync-register-confirm').value = ''
-        switchLocalLibrary('')
+        // Expired cloud credentials must not interrupt local playback.
         renderSyncForm()
         setSyncStatus('登录已过期，请重新登录。')
         throw new Error('登录已过期，请重新登录。')

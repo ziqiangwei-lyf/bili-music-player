@@ -1,10 +1,10 @@
-import { parseLyrics } from './playback.js'
+import { parseLyrics, hasWordTimings } from './playback.js'
 import YAML from 'yaml'
 
 const client = 'Qiyin/0.3.9 (https://github.com/ziqiangwei-lyf/bili-music-player)'
 const noise = /(?:hi[ -]?res|无损(?:音质)?|高音质|超高清|超清|高清|\b[248]k\b|\b\d{3,4}p\b|\b\d{2,3}fps\b|\bMV\b|官方|修复版?|完整版|动态歌词|歌词版|纯享版|杜比音效|原版伴奏|原版|\b(?:feat|ft)\.?)/gi
 export const fold = text => String(text || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-export const lyricsCacheMatchesDuration = (entry, duration) => !entry?.duration || !Number.isFinite(duration) || Math.abs(entry.duration - duration) <= 3
+export const lyricsCacheMatchesDuration = (entry, duration) => !entry?.duration || !Number.isFinite(duration) || duration <= 0 || Math.abs(entry.duration - duration) <= 1.5
 export function wordTimedLines(record) {
   if (!record.hasWordSync || typeof record.lyricsfile !== 'string' || record.lyricsfile.length > 128000) return []
   try {
@@ -44,19 +44,20 @@ export function chooseLyrics(records, track, duration) {
     if (!exact && !included) return null
     const artistMatch = artist.length >= 2 && context.includes(artist)
     const difference = Math.abs(Number(record.duration) - duration)
-    const timed = Number.isFinite(difference) && difference <= Math.min(5, Math.max(3, duration * .015))
+    const timed = Number.isFinite(difference) && difference <= 1.5
     const timedLines = wordTimedLines(record)
     const lines = timedLines.length ? timedLines :
       typeof record.syncedLyrics === 'string' && record.syncedLyrics.length <= 128000 ? parseLyrics(record.syncedLyrics).slice(0, 1500) : []
-    const synced = timed && lines.length > 1 && lines.at(-1).at <= duration + 3
-    const version = /live|现场|演唱会/i.test(track.title) === /live|现场|演唱会/i.test(record.trackName + ' ' + record.albumName)
-    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -12) + (synced ? 8 : 0) + (lines.some(line => line.words?.length > 1) ? 4 : 0) - Math.min(20, difference / 5 || 0) }
+    const version = [/live|现场|演唱会/i, /remix|混音|DJ版/i, /cover|翻唱/i, /sped up|slowed|加速|慢速/i].every(tag => tag.test(track.title) === tag.test(record.trackName + ' ' + record.albumName))
+    const synced = timed && version && lines.length > 1 && lines.at(-1).at <= duration + 1.5
+    const wordCoverage = lines.filter(hasWordTimings).length / Math.max(1, lines.filter(line => line.text.trim()).length)
+    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -20) + (synced ? 8 + 30 * wordCoverage : 0) - Math.min(20, difference / 5 || 0) }
   }).filter(Boolean).sort((a, b) => b.score - a.score || Number(a.record.id) - Number(b.record.id))
   const best = ranked[0]
   if (!best || best.score < 55) return null
   const { record, lines, synced } = best
   return { id: record.id, title: record.trackName, artist: record.artistName, duration,
-    instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? lines : [], wordTimingChecked: true,
+    instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? lines : [], wordTimingChecked: true, timingVersion: 2,
     plain: hints.instrumental ? '' : String(record.plainLyrics || '').slice(0, 64000) }
 }
 

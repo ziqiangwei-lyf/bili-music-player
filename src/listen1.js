@@ -39,8 +39,11 @@ export async function categoryMusic(keyword, page = 1, { signal } = {}) {
       seconds: String(item.duration || '').split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0), duration: item.duration || '' }
   })
 }
+let bootstrapRequest
 window.listen1Bootstrap = async (track, success, failure) => {
+  bootstrapRequest?.abort()
   const controller = new AbortController()
+  bootstrapRequest = controller
   const timer = setTimeout(() => controller.abort(), 15000)
   try {
     const [bvid, pageCid] = track.id.slice('bitrack_v_'.length).split('-')
@@ -50,11 +53,11 @@ window.listen1Bootstrap = async (track, success, failure) => {
     const result = await requestBilibili('https://api.bilibili.com/x/player/playurl?' + new URLSearchParams({ fnval: '16', bvid, cid: String(cid) }), controller.signal)
     const sound = result.data.data.dash?.audio?.[0]?.baseUrl
     if (!sound) throw new Error('该视频没有可用音频')
-    if (window.threadPlayer.currentAudio?.id !== track.id) return
+    if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return
     const url = native ? await invoke('listen1_stream', { url: sound, token: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) : '/__listen1-media?url=' + encodeURIComponent(sound.replace(/^http:/, 'https:'))
-    if (window.threadPlayer.currentAudio?.id === track.id) success({ url, platform: 'bilibili' })
+    if (bootstrapRequest === controller && window.threadPlayer.currentAudio?.id === track.id) success({ url, platform: 'bilibili' })
   } catch (error) {
-    if (window.threadPlayer.currentAudio?.id !== track.id) return
+    if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return
     window.dispatchEvent(new CustomEvent('listen1-error', { detail: controller.signal.aborted ? '音频请求超时，请重试' : String(error.message || error) }))
     failure()
   } finally { clearTimeout(timer) }

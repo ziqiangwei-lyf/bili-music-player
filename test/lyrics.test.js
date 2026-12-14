@@ -6,6 +6,22 @@ const record = { id: 1, trackName: '晴天', artistName: '周杰伦', duration: 
 test('refreshes cached lyrics when the audio version duration changes', () => {
   assert.equal(lyricsCacheMatchesDuration({ duration: 270 }, 271), true)
   assert.equal(lyricsCacheMatchesDuration({ duration: 270 }, 315), false)
+  assert.equal(lyricsCacheMatchesDuration({ duration: 270 }, 0), true)
+})
+test('does not synchronize studio lyrics onto a live or sped-up recording even at matching duration', () => {
+  assert.equal(chooseLyrics([record], { ...track, title: '周杰伦《晴天》演唱会现场' }, 270).lines.length, 0)
+  assert.equal(chooseLyrics([record], { ...track, title: '周杰伦《晴天》加速版' }, 270).lines.length, 0)
+  assert.equal(chooseLyrics([{ ...record, duration: 272 }], track, 270).lines.length, 0)
+})
+test('prefers genuinely word-timed lines over records merely marked as word synced', () => {
+  const lines = [{ text: '你好', start_ms: 1000, end_ms: 3000, words: [
+    { text: '你', start_ms: 1000, end_ms: 1500 }, { text: '好', start_ms: 2000, end_ms: 2500 },
+  ] }, { text: '世界', start_ms: 4000, end_ms: 6000, words: [
+    { text: '世', start_ms: 4000, end_ms: 4500 }, { text: '界', start_ms: 5000, end_ms: 5500 },
+  ] }]
+  const coarse = { ...record, id: 10, hasWordSync: true, lyricsfile: JSON.stringify({ lines: lines.map(line => ({ ...line, words: [{ text: line.text, start_ms: line.start_ms }] })) }) }
+  const precise = { ...record, id: 20, hasWordSync: true, lyricsfile: JSON.stringify({ lines }) }
+  assert.equal(chooseLyrics([coarse, precise], track, 270).id, 20)
 })
 test('removes video quality decorations and extracts the song without using uploader as artist', () => {
   const hints = songHints(track)

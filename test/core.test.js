@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { lyricFill, lyricIndex, nextTrack, parseLyrics, seekWithoutRestart } from '../src/playback.js'
+import { lyricFill, lyricIndex, nextTrack, parseLyrics, seekWithoutRestart, hasWordTimings, audioTime } from '../src/playback.js'
 
 test('advances on end, stops at queue end, loops or shuffles without repeating the current track', () => {
   const queue = ['a', 'b', 'c']
@@ -37,13 +37,27 @@ test('seeks a playing HTML5 stream without restarting Howler, with fallback when
   assert.equal(fallback, 2)
 })
 
-test('fills lyrics from word times and estimates progress for line-only lyrics', () => {
+test('fills lyrics from real word times and keeps line-only lyrics at line granularity', () => {
   const timed = { at: 10, text: '你好世界', end: 14, words: [
     { text: '你好', at: 10, end: 12 }, { text: '世界', at: 12, end: 14 },
   ] }
   assert.equal(lyricFill(timed, 11, 15, 20), 25)
   assert.equal(lyricFill(timed, 13, 15, 20), 75)
   assert.equal(lyricFill(timed, 14, 15, 20), 100)
-  assert.equal(lyricFill({ at: 10, text: '你好世界' }, 12, 14, 20), 50)
+  assert.equal(lyricFill({ at: 10, text: '你好世界' }, 12, 14, 20), 100)
   assert.equal(lyricFill({ at: 10, text: '你好世界' }, 8, 14, 20), 0)
+  assert.equal(hasWordTimings(timed), true)
+  assert.equal(hasWordTimings({ at: 10, text: '你好', words: [{ text: '你好', at: 10 }] }), false)
+  assert.equal(hasWordTimings({ at: 10, text: '你好', words: [{ text: '你', at: 10 }, { text: '好', at: 10 }] }), false)
+  assert.equal(lyricFill({ at: 10, text: '你好', words: [{ text: '你', at: 10 }, { text: '好', at: 15 }] }, 11), 50)
+  assert.equal(lyricFill({ at: 10, text: '你好', words: [{ text: '你', at: 10 }, { text: '好', at: 15 }] }, 15), 100)
+})
+
+test('lyrics use the audio element clock, including jumps and pauses, without guessing from wall time', () => {
+  const player = { currentHowl: { _sounds: [{ _node: { currentTime: 12.345 } }], seek: () => 12 } }
+  assert.equal(audioTime(player), 12.345)
+  player.currentHowl._sounds[0]._node.currentTime = 99.25
+  assert.equal(audioTime(player), 99.25)
+  assert.equal(audioTime({ currentHowl: { seek: () => 42.8 } }), 42.8)
+  assert.equal(audioTime({}), 0)
 })

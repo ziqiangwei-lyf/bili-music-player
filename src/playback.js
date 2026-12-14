@@ -47,22 +47,35 @@ export function lyricIndex(lines, seconds) {
   return -1
 }
 
+export function hasWordTimings(line) {
+  const words = line?.words
+  return Array.isArray(words) && words.length > 1 && words.map(word => word.text).join('') === line.text &&
+    words.every((word, i) => Number.isFinite(word.at) && word.at >= line.at && (!i || word.at >= words[i - 1].at)) &&
+    words.some(word => word.at > words[0].at)
+}
+
+export function audioTime(player) {
+  const node = player.currentHowl?._sounds?.[0]?._node
+  const value = node?.currentTime ?? player.currentHowl?.seek()
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
 export function lyricFill(line, seconds, nextAt, duration) {
   if (!line || seconds <= line.at) return 0
-  const end = line.end > line.at ? line.end : Math.min(nextAt || duration || line.at + 6, line.at + 8)
   const progress = (at, until) => Math.max(0, Math.min(1, (seconds - at) / Math.max(.01, until - at)))
   const words = line.words?.filter(word => word.at >= line.at && word.text)
-  if (words?.length > 1 && words.map(word => word.text).join('') === line.text) {
+  if (hasWordTimings(line)) {
     const total = [...line.text].length
     let done = 0
     for (let index = 0; index < words.length; index++) {
       const word = words[index], length = [...word.text].length
       if (seconds < word.at) return 100 * done / total
-      const until = word.end || words[index + 1]?.at || end
-      if (seconds < until) return 100 * (done + length * progress(word.at, until)) / total
+      // Without a word end, highlight at its actual onset instead of smearing into the next pause.
+      if (word.end > word.at && seconds < word.end) return 100 * (done + length * progress(word.at, word.end)) / total
       done += length
     }
     return 100
   }
-  return 100 * progress(line.words?.[0]?.at ?? line.at, end)
+  // A line timestamp cannot tell us when individual syllables are sung.
+  return 100
 }
