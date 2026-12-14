@@ -30,7 +30,7 @@
           <input id="keyword" aria-label="搜索 B 站音乐" type="search" maxlength="100" placeholder="搜索歌曲、歌手" required>
           <button type="submit">搜索</button>
         </form>
-        <span class="source-badge">Bilibili 音源</span>
+        <button id="account-open" class="outline account-open" type="button">账号</button><span class="source-badge">Bilibili 音源</span>
       </header>
       <section id="discovery" aria-label="发现音乐">
         <div class="hero">
@@ -102,7 +102,7 @@
   </dialog>
   <dialog id="sync-dialog" aria-labelledby="sync-title">
     <form id="sync-form">
-      <h2 id="sync-title">双端同步</h2>
+      <h2 id="sync-title">账号</h2>
       <p id="sync-intro" class="muted">登录同一账号，同步收藏、歌单和最近播放。</p>
       <div id="sync-modes" class="sync-modes" role="group" aria-label="账号操作">
         <button id="sync-mode-login" type="button" aria-pressed="true">登录</button>
@@ -126,10 +126,20 @@
         <input id="sync-confirm-password" type="password" autocomplete="new-password" minlength="6" maxlength="128">
       </div>
       <p id="sync-status" class="sync-status" role="status" aria-live="polite"></p>
-      <button id="update-open-mobile" class="outline" type="button" hidden>检查版本更新</button>
-      <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
-      <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" id="sync-edit-password" class="outline" hidden>修改密码</button><button type="button" data-close="sync-dialog">关闭</button><button type="button" id="sync-change-password" class="primary" hidden>保存新密码</button><button id="sync-submit" type="submit" class="primary">登录并同步</button></div>
+
+
+      <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" id="sync-edit-password" class="outline" hidden>修改密码</button><button type="button" data-close="sync-dialog">关闭</button><button type="button" id="sync-change-password" class="primary" hidden>保存新密码</button><button id="sync-submit" type="submit" class="primary">登录</button></div>
     </form>
+  </dialog>
+  <dialog id="cloud-dialog" aria-labelledby="cloud-title">
+    <div class="cloud-heading"><span class="cloud-mark" data-icon="cloud"></span><div><h2 id="cloud-title">云端同步</h2><p>让喜欢的音乐，随你到每一端。</p></div></div>
+    <div class="cloud-summary"><span id="cloud-auto">自动同步未开启</span><strong id="cloud-count">尚未同步</strong><p id="cloud-time">最近成功同步：暂无记录</p></div>
+    <p id="cloud-status" class="sync-status" role="status" aria-live="polite"></p>
+    <button id="cloud-login" class="outline" type="button">前往账号登录</button>
+    <button id="cloud-manual" class="primary cloud-manual" type="button"><span class="sync-spinner" aria-hidden="true"></span><span id="cloud-manual-label">立即同步</span></button>
+      <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
+    <button id="update-open-mobile" class="outline" type="button" hidden>检查版本更新</button>
+    <div class="dialog-actions"><button type="button" data-close="cloud-dialog">关闭</button></div>
   </dialog>
   <dialog id="update-dialog" aria-labelledby="update-title">
     <h2 id="update-title">版本更新</h2>
