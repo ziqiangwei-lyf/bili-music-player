@@ -62,6 +62,6 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 Android 初始化后执行 `node scripts/prepare-android.mjs`；GitHub Actions 自动执行初始化、网络配置和正式签名打包。Android 同步版使用独立包名 `com.robin.bilimusic.sync`，可与旧版并存。0.3.4 起使用固定签名证书，后续版本应继续使用同一证书；与此前调试包签名不同，若手机已有调试版，需先确认曲库已经同步或备份，再卸载调试版并安装正式版。旧版保留自己的本地曲库；它的数据不会仅因并存就自动进入新版。
 
-Android 和 Windows 版启动后会检查本仓库的公开 GitHub Release；侧栏的「检查更新」也可手动检查，手机版入口位于「双端同步」面板。发现新版本后打开相应安装包下载链接，由系统完成安装。当前 0.3.9 尚无检查更新功能，需要先手动安装 0.3.10；Mac 仍采用手动下载方式。发布新版本时先更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/tauri.android.conf.json` 的版本，再推送对应的 `vX.Y.Z` 标签。标签工作流在 Windows 和 Android 构建、测试、验证 APK 签名通过后，发布两个安装包到 GitHub Releases。不使用 Cloudflare R2。
+Android 和 Windows 版启动后会检查本仓库的公开 GitHub Release；侧栏的「检查更新」也可手动检查，手机版入口位于「双端同步」面板。发现新版本后打开相应安装包下载链接，由系统完成安装。0.3.9 尚无检查更新功能，需要先手动安装新版；Mac 仍采用手动下载方式。Android 从 0.3.11 起使用同一证书同时提供 v1、v2 和 v3 APK 签名，改善部分厂商安装器的兼容性；厂商的开发者身份验证仍可能单独提示。发布新版本时先更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/tauri.android.conf.json` 的版本，再推送对应的 `vX.Y.Z` 标签。标签工作流在 Windows 和 Android 构建、测试、验证 APK 签名通过后，发布两个安装包到 GitHub Releases。不使用 Cloudflare R2。
 
 同步服务文档见 `sync/README.md`；当前修复不部署或迁移 Cloudflare 资源。歌曲版权归原权利人所有。

@@ -69,7 +69,9 @@ jobs:
           "$aapt" dump badging "$apk" | grep -F "versionName='$version'"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature.txt"
+          grep -F 'Verified using v1 scheme (JAR signing): true' "$RUNNER_TEMP/signature.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/signature.txt"
           grep -F 'V2 Signer: certificate SHA-256 digest: aae13c630f7c2d51f38b0393a497bd0a2828db6d6d66011f4d931f93b47e5693' "$RUNNER_TEMP/signature.txt"
       - uses: actions/upload-artifact@v4
         with:
