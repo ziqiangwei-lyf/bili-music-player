@@ -220,3 +220,10 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 .update-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;margin-bottom:18px;border-radius:10px;background:var(--red-soft);color:var(--text);font-size:12px;line-height:1.6}.update-notice span{min-width:0;overflow-wrap:anywhere}.update-notice button{flex:none;color:var(--red);font-weight:650;min-height:44px}@media(max-width:760px){.update-notice{align-items:flex-start;gap:6px}.update-notice button{padding-inline:6px}}
 
 #update-network{font-size:12px;line-height:1.7;margin-bottom:12px}#update-reconnect{margin-bottom:14px;min-height:44px;color:var(--red);font-size:12px}
+
+/* Keep playlist actions visible without replacing the existing favorite/remove actions. */
+.playlist-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}.playlist-entry .playlist{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.playlist-entry>.playlist-delete{min-height:44px;padding-inline:14px;font-size:12px}
+.track-add{min-height:44px;padding:0 10px;font-size:11px;white-space:nowrap;color:var(--red);background:var(--red-soft)}.track-add-icon{display:none}
+@media(min-width:1101px){.track{grid-template-columns:42px minmax(0,1fr) auto 40px max-content}.track.in-playlist{grid-template-columns:42px minmax(0,1fr) auto 40px max-content 40px}}
+@media(min-width:761px) and (max-width:1100px){.track{grid-template-columns:38px minmax(0,1fr) 36px max-content}.track.in-playlist{grid-template-columns:38px minmax(0,1fr) 36px max-content 36px}}
+@media(max-width:760px){.track{grid-template-columns:44px minmax(0,1fr) 40px 44px}.track.in-playlist{grid-template-columns:44px minmax(0,1fr) 40px 44px 40px}.track-add{width:44px;padding:0;font-size:0;display:grid;place-items:center}.track-add-icon{display:grid}.track-add-icon svg{width:20px;height:20px}}

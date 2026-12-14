@@ -145,14 +145,17 @@ function renderCollection() {
   playlists.hidden = tab !== 'playlists'
   if (tab === 'playlists') {
     for (const playlist of library.playlists) {
-      const entry = node('li')
+      const entry = node('li', 'playlist-entry')
       const control = button(`${playlist.name} · ${playlist.tracks.length} 首`, () => {
         selectedPlaylist = playlist.id
         renderCollection()
       })
       control.className = 'playlist'
       control.setAttribute('aria-pressed', String(playlist.id === selectedPlaylist))
-      entry.append(control)
+      const remove = button('删除', () => confirmDeletePlaylist(playlist))
+      remove.className = 'playlist-delete'
+      remove.setAttribute('aria-label', `删除歌单：${playlist.name}`)
+      entry.append(control, remove)
       playlists.append(entry)
     }
   }
@@ -166,7 +169,7 @@ function renderCollection() {
   if (tab !== 'discover') $('collection-status').textContent = tracks.length ? `${tracks.length} 首` :
     tab === 'playlists' ? '选择歌单查看曲目，或新建一个歌单。' : '这里还没有曲目。'
   $('tracks').replaceChildren(...tracks.map((track, position) => {
-    const item = node('li', 'track')
+    const item = node('li', tab === 'playlists' ? 'track in-playlist' : 'track')
     const art = track.cover ? node('img') : node('span', 'art-placeholder')
     if (track.cover) {
       art.alt = ''; art.loading = 'lazy'; art.referrerPolicy = 'no-referrer'; art.src = coverUrl(track.cover)
@@ -186,13 +189,18 @@ function renderCollection() {
     const liked = library.favorites.some(item => item.bvid === track.bvid)
     const favorite = button(liked ? '取消收藏' : '收藏', () => toggleFavorite(track), 'heart')
     favorite.setAttribute('aria-pressed', String(liked))
-    const listAction = tab !== 'playlists' ? button('加入歌单', () => playlistDialog(track), 'plus') :
-      button('从歌单移除', () => {
+    const add = button('加入歌单', () => playlistDialog(track))
+    add.className = 'track-add'
+    add.append(node('span', 'track-add-icon'))
+    add.lastChild.innerHTML = icon('plus')
+    const remove = tab === 'playlists' ? button('从歌单移除', () => {
         const list = library.playlists.find(list => list.id === selectedPlaylist)
+        if (!list) return
         list.tracks = list.tracks.filter(item => item.bvid !== track.bvid)
         changedLibrary()
-      }, 'remove')
-    item.append(art, name, node('small', 'track-duration', track.duration), favorite, listAction)
+      }, 'remove') : null
+    item.append(art, name, node('small', 'track-duration', track.duration), favorite, add)
+    if (remove) item.append(remove)
     return item
   }))
 }
@@ -702,10 +710,16 @@ function playlistDialog(track = null) {
     $('playlist-choice').append(entry)
   }
   $('playlist-choice').hidden = $('playlist-choice-label').hidden = !track || !library.playlists.length
+  $('playlist-choice').value = track ? library.playlists.find(list => tab !== 'playlists' || list.id !== selectedPlaylist)?.id || '' : ''
   $('playlist-name').value = ''
   $('playlist-note').textContent = ''
+  updatePlaylistNameField()
   $('playlist-dialog').showModal()
 }
+function updatePlaylistNameField() {
+  $('playlist-name').hidden = $('playlist-name-label').hidden = !!targetTrack && !!$('playlist-choice').value
+}
+$('playlist-choice').onchange = updatePlaylistNameField
 function changedLibrary(render = true) {
   dirty = true
   changeNumber++
@@ -769,13 +783,13 @@ $('playlist-copy-form').onsubmit = event => {
     $('collection-status').textContent = `已添加 ${result.added} 首到「${target.name}」，跳过 ${result.skipped} 首已存在歌曲。`
   } catch (error) { $('playlist-copy-status').textContent = error.message }
 }
-$('playlist-delete').onclick = () => {
-  const source = selectedList()
+function confirmDeletePlaylist(source) {
   if (!source) return
   deleteSourceId = source.id
   $('playlist-delete-summary').textContent = `确定删除「${source.name}」（${source.tracks.length} 首）吗？`
   $('playlist-delete-dialog').showModal()
 }
+$('playlist-delete').onclick = () => confirmDeletePlaylist(selectedList())
 $('playlist-delete-confirm').onclick = () => {
   const source = library.playlists.find(list => list.id === deleteSourceId)
   if (!source) { $('playlist-delete-dialog').close(); return }
