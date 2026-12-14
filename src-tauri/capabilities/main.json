@@ -37,6 +37,9 @@
         },
         {
           "url": "https://api.github.com/repos/ziqiangwei-lyf/bili-music-player/releases/latest"
+        },
+        {
+          "url": "https://gitee.com/api/v5/repos/zi-qiangwei/qiyin-releases/releases/latest"
         }
       ]
     },
@@ -57,6 +60,9 @@
         },
         {
           "url": "https://github.com/ziqiangwei-lyf/bili-music-player/releases/download/*"
+        },
+        {
+          "url": "https://gitee.com/zi-qiangwei/qiyin-releases/releases/download/*"
         }
       ]
     }
