@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countLibrarySongs } from '../src/sync-summary.js'
-test('sync summary counts unique songs across favorites, playlists and history', () => {
- assert.equal(countLibrarySongs({ favorites:[{bvid:'a'}], history:[{bvid:'a'},{bvid:'b'}], playlists:[{tracks:[{bvid:'b'},{bvid:'c'}]}] }),3)
- assert.equal(countLibrarySongs({}),0)
+import { changedSongCount } from '../src/sync-summary.js'
+const a = {bvid:'a',title:'A'}, b = {bvid:'b',title:'B'}
+test('unchanged libraries and reordered tracks sync zero songs', () => {
+ assert.equal(changedSongCount({favorites:[a,b]}, {favorites:[b,a]}),0)
+ assert.equal(changedSongCount({},{}),0)
+})
+test('count changed songs once across collections, including additions and removals', () => {
+ assert.equal(changedSongCount({favorites:[a]}, {favorites:[a,b],history:[b]}),1)
+ assert.equal(changedSongCount({favorites:[a,b]}, {favorites:[b]}),1)
+ assert.equal(changedSongCount({favorites:[a]}, {favorites:[{...a,title:'changed'}]}),1)
+ assert.equal(changedSongCount({favorites:[a]}, {favorites:[a],playlists:[{id:'one',tracks:[a]}]}),1)
 })

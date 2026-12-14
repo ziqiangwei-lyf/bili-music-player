@@ -8,7 +8,7 @@ import { recommendationSeeds, librarySignature, filterRecommendations, recommend
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
 import { releaseApi, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
-import { countLibrarySongs } from './sync-summary.js'
+import { changedSongCount } from './sync-summary.js'
 import { version as bundledVersion } from '../package.json'
 import './style.css'
 
@@ -903,9 +903,9 @@ function setSyncStatus(message, tone = 'info') {
   $('sync-open-mobile').setAttribute('aria-label', label)
 }
 function renderCloudSync() {
-  const last = readStorage(`qiyin:last-sync:${syncUser.toLowerCase()}`, null)
+  const last = readStorage(`qiyin:last-sync-delta:${syncUser.toLowerCase()}`, null)
   $('cloud-auto').textContent = session ? `自动同步已开启 · ${syncUser}` : '登录后自动同步'
-  $('cloud-count').textContent = session && last ? `曲库共 ${last.count} 首歌曲` : '尚无成功同步记录'
+  $('cloud-count').textContent = session && last ? `本次同步 ${last.count} 首歌曲` : '尚无成功同步记录'
   $('cloud-time').textContent = `最近成功同步：${session && last ? new Date(last.at).toLocaleString('zh-CN', { hour12: false }) : '暂无记录'}`
   $('cloud-login').hidden = !!session
   $('cloud-manual').disabled = !session || syncing || !!conflict
@@ -975,6 +975,9 @@ async function syncLibrary() {
   const doFetch = native ? fetchNative : fetch
   const method = dirty ? 'PUT' : 'GET'
   const changesAtStart = changeNumber
+  const localBefore = structuredClone(library)
+  const baselineKey = `qiyin:sync-baseline:${syncUser.toLowerCase()}`
+  let baseline = readStorage(baselineKey, null)
   setSyncStatus('正在同步…')
   renderCloudSync()
   const controller = new AbortController()
@@ -982,9 +985,15 @@ async function syncLibrary() {
   try {
     const headers = { Authorization: `Bearer ${activeKey}` }
     const options = { method, headers, signal: controller.signal }
+    if (method === 'PUT' && !baseline) {
+      const previous = await doFetch(syncUrl, { headers, signal: controller.signal })
+      if (!previous.ok) throw new Error(`无法读取同步基准（HTTP ${previous.status}）。`)
+      baseline = (await previous.json()).library || blankLibrary()
+      if (key !== activeKey) return
+    }
     if (method === 'PUT') {
       headers['Content-Type'] = 'application/json'
-      options.body = JSON.stringify({ revision, library })
+      options.body = JSON.stringify({ revision, library: localBefore })
     }
     const response = await doFetch(syncUrl, options)
     if (key !== activeKey) return
@@ -1022,9 +1031,10 @@ async function syncLibrary() {
     } else if (changesAtStart !== changeNumber) queueSync()
     else if (snapshot.revision !== revision) applyCloud(snapshot)
     if (dirty || changesAtStart !== changeNumber) { setSyncStatus('曲库有新改动，正在继续自动同步…'); return }
-    const count = countLibrarySongs(library)
-    localStorage.setItem(`qiyin:last-sync:${syncUser.toLowerCase()}`, JSON.stringify({ at: Date.now(), count }))
-    setSyncStatus(`同步成功，曲库共 ${count} 首歌曲（去重统计）。`, 'success')
+    const count = changedSongCount(method === 'PUT' ? baseline : localBefore, method === 'PUT' ? localBefore : library)
+    localStorage.setItem(baselineKey, JSON.stringify(method === 'PUT' ? localBefore : library))
+    localStorage.setItem(`qiyin:last-sync-delta:${syncUser.toLowerCase()}`, JSON.stringify({ at: Date.now(), count }))
+    setSyncStatus(count ? `本次成功同步 ${count} 首歌曲（含新增、修改或移除，按歌曲去重）。` : '已是最新，本次同步 0 首歌曲。', 'success')
   } catch (error) {
     if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。', 'error')
   } finally {
