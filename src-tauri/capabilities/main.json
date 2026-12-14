@@ -31,6 +31,9 @@
         },
         {
           "url": "https://music.163.com/api/song/detail*"
+        },
+        {
+          "url": "https://api.github.com/repos/ziqiangwei-lyf/bili-music-player/releases/latest"
         }
       ]
     },
@@ -48,6 +51,9 @@
         },
         {
           "url": "https://search.bilibili.com/*"
+        },
+        {
+          "url": "https://github.com/ziqiangwei-lyf/bili-music-player/releases/download/*"
         }
       ]
     }

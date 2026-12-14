@@ -3,6 +3,7 @@ name: Build installable apps
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -64,7 +65,8 @@ jobs:
           apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" | grep -F "package: name='com.robin.bilimusic.sync'"
-          "$aapt" dump badging "$apk" | grep -F "versionName='0.3.9'"
+          version="$(node -p "require('./package.json').version")"
+          "$aapt" dump badging "$apk" | grep -F "versionName='$version'"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signature.txt"
@@ -74,3 +76,33 @@ jobs:
           name: bili-music-android
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  release:
+    name: Publish Android and Windows installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bili-music-windows
+          path: release/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: bili-music-android
+          path: release/android
+      - name: Publish verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "v$version"
+          windows="$(find release/windows -name '*.exe' -print -quit)"
+          android="$(find release/android -name '*.apk' -print -quit)"
+          test -n "$windows" && test -n "$android"
+          mv "$windows" "release/Qiyin_${version}_Windows.exe"
+          mv "$android" "release/Qiyin_${version}_Android.apk"
+          gh release create "$GITHUB_REF_NAME" "release/Qiyin_${version}_Windows.exe" "release/Qiyin_${version}_Android.apk" --title "栖音 $version" --generate-notes
