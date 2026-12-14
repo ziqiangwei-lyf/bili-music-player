@@ -153,6 +153,14 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 }
 
 /* Desktop keeps the music library and playback controls in focus. */
+#update-open{color:var(--red);font-weight:600}
+#update-open-mobile{width:100%;color:var(--red);font-weight:600}
+#update-dialog{max-width:min(420px,calc(100vw - 32px))}
+#update-dialog h2{font-size:20px;margin-bottom:12px}
+#update-status{font-size:13px;line-height:1.7;color:var(--muted);margin-bottom:20px}
+#update-dialog .dialog-actions{justify-content:flex-end}
+#update-dialog .primary{min-width:100px}
+@media(max-width:760px){#update-dialog{width:calc(100vw - 32px)}}
 @media(min-width:761px){
   :root{--dock-h:84px}
   main{padding-top:28px}

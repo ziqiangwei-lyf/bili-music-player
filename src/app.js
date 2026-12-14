@@ -7,10 +7,12 @@ import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, disp
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
+import { releaseApi, updatePlatform, availableUpdate } from './updates.js'
 import './style.css'
 
 const $ = id => document.getElementById(id)
 const native = isTauri()
+const platform = native ? updatePlatform(navigator.userAgent) : null
 const fetchNative = async (...args) => (await import('@tauri-apps/plugin-http')).fetch(...args)
 const legacyStorageKey = 'bili-music-library-v1'
 const guestStorageKey = `${legacyStorageKey}:guest`
@@ -1104,6 +1106,50 @@ window.addEventListener('focus', () => void syncLibrary())
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncLibrary() })
 setInterval(() => { if (!document.hidden) void syncLibrary() }, 30000)
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icon(element.dataset.icon)
+if (platform) {
+  let update = null
+  let checking = false
+  const dialog = $('update-dialog')
+  $('update-open').hidden = false
+  $('update-open-mobile').hidden = false
+  async function checkUpdate(manual = false) {
+    if (checking) return
+    checking = true
+    if (manual) {
+      $('sync-dialog').close()
+      if (!dialog.open) dialog.showModal()
+      $('update-status').textContent = '正在检查更新…'
+      $('update-download').hidden = true
+    }
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 10000)
+    try {
+      const { getVersion } = await import('@tauri-apps/api/app')
+      const currentVersion = await getVersion()
+      const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json' }, signal: controller.signal })
+      if (!response.ok) throw new Error(`检查更新失败（${response.status}）`)
+      update = availableUpdate(await response.json(), currentVersion, platform)
+      if (update) {
+        $('update-status').textContent = `发现栖音 ${update.version}。当前版本 ${currentVersion}，点击下载后按系统提示安装；曲库数据会保留。`
+        $('update-download').hidden = false
+        if (!dialog.open) dialog.showModal()
+      } else if (manual) $('update-status').textContent = `栖音 ${currentVersion} 已是最新版本。`
+    } catch (error) {
+      if (manual) $('update-status').textContent = error.name === 'AbortError' ? '检查超时，请稍后重试。' : `暂时无法检查更新：${error.message}`
+    } finally { clearTimeout(timeout); checking = false }
+  }
+  $('update-open').onclick = () => void checkUpdate(true)
+  $('update-open-mobile').onclick = () => void checkUpdate(true)
+  $('update-download').onclick = async () => {
+    if (!update) return
+    try {
+      const { openUrl } = await import('@tauri-apps/plugin-opener')
+      await openUrl(update.url)
+      $('update-status').textContent = platform === 'Android' ? '已打开 APK 下载页。下载完成后，按系统提示安装新版。' : '已打开 Windows 安装包下载页。下载完成后运行安装程序。'
+    } catch { $('update-status').textContent = '无法打开下载链接，请稍后重试。' }
+  }
+  setTimeout(() => void checkUpdate(), 1800)
+}
 renderCollection()
 renderTransport()
 scheduleRecommendations()

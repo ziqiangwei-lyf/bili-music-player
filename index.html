@@ -19,7 +19,7 @@
         <button data-tab="history"><span data-icon="history"></span><span>最近</span></button>
         <button id="sync-open-mobile" class="sync-mobile" aria-label="双端同步"><span data-icon="cloud"></span><span>同步</span></button>
       </nav>
-      <div class="rail-bottom"><p>让喜欢的声音<br>多陪你一会儿。</p><button id="sync-open" class="sync-open" aria-label="双端同步" title="双端同步"><span data-icon="cloud"></span><span>双端同步</span></button></div>
+      <div class="rail-bottom"><p>让喜欢的声音<br>多陪你一会儿。</p><button id="update-open" class="sync-open" type="button" hidden>检查更新</button><button id="sync-open" class="sync-open" aria-label="双端同步" title="双端同步"><span data-icon="cloud"></span><span>双端同步</span></button></div>
     </aside>
     <main id="main-content">
       <header class="topbar">
@@ -126,9 +126,15 @@
         <input id="sync-confirm-password" type="password" autocomplete="new-password" minlength="6" maxlength="128">
       </div>
       <p id="sync-status" class="sync-status" role="status" aria-live="polite"></p>
+      <button id="update-open-mobile" class="outline" type="button" hidden>检查版本更新</button>
       <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
       <div class="dialog-actions"><button type="button" id="sync-disconnect" class="outline">退出登录</button><button type="button" id="sync-edit-password" class="outline" hidden>修改密码</button><button type="button" data-close="sync-dialog">关闭</button><button type="button" id="sync-change-password" class="primary" hidden>保存新密码</button><button id="sync-submit" type="submit" class="primary">登录并同步</button></div>
     </form>
+  </dialog>
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <h2 id="update-title">版本更新</h2>
+    <p id="update-status" role="status" aria-live="polite">正在检查更新…</p>
+    <div class="dialog-actions"><button type="button" data-close="update-dialog">稍后</button><button id="update-download" class="primary" type="button" hidden>下载新版</button></div>
   </dialog>
   <script src="/vendor/listen1/howler.core.min.js"></script>
   <script src="/vendor/listen1/bilibili.js"></script>
