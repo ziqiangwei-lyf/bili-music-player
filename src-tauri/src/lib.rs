@@ -1,9 +1,11 @@
 mod stream;
+mod android_update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
+        .plugin(android_update::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(
@@ -11,7 +13,7 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![stream::listen1_stream])
+        .invoke_handler(tauri::generate_handler![stream::listen1_stream, android_update::android_update])
         .setup(|app| {
             use tauri::Manager;
             app.manage(stream::AudioTransport::start()?);

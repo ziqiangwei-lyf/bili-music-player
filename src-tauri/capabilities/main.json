@@ -6,6 +6,8 @@
   ],
   "permissions": [
     "core:app:allow-version",
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener",
     {
       "identifier": "http:default",
       "allow": [
