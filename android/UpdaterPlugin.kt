@@ -15,7 +15,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.FileProvider
+import android.app.PendingIntent
+import android.content.pm.PackageInstaller
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -78,7 +79,11 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
     private var waitingForPermission = false
     private val apk get() = File(activity.cacheDir, "updates/qiyin-update.apk")
     private fun result() = JSObject().apply {
-        put("phase", phase); put("received", received); put("total", total); put("message", message); put("network", networkLabel())
+        val saved = activity.getSharedPreferences("qiyin-install", Context.MODE_PRIVATE)
+        put("phase", if (saved.getString("phase", "") == "error") "error" else phase)
+        put("received", received); put("total", total)
+        put("message", if (saved.getString("phase", "") == "error") saved.getString("message", "安装失败") else message)
+        put("network", networkLabel())
     }
     @Command
     fun update(invoke: Invoke) {
@@ -89,6 +94,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
                     require(Regex("https://github.com/ziqiangwei-lyf/bili-music-player/releases/download/v[0-9.]+/Qiyin_[0-9.]+_Android\\.apk").matches(args.url)) { "无效的更新地址" }
                     require(Regex("[a-fA-F0-9]{64}").matches(args.digest)) { "缺少安装包校验信息，请重新检查更新" }
                     if (phase != "downloading") {
+                        activity.getSharedPreferences("qiyin-install", Context.MODE_PRIVATE).edit().clear().apply()
                         phase = "downloading"; received = 0; total = 0; message = ""
                         executor.execute { download(args.url, args.digest) }
                     }
@@ -204,9 +210,37 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         }
         waitingForPermission = false
         checkPackage(apk)
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
-        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        phase = "installer"
+        val saved = activity.getSharedPreferences("qiyin-install", Context.MODE_PRIVATE)
+        saved.edit().clear().apply()
+        phase = "staging"
+        executor.execute {
+            var sessionId: Int? = null
+            try {
+                val installer = activity.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setAppPackageName(activity.packageName)
+                    setSize(apk.length())
+                    if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                }
+                val id = installer.createSession(params)
+                sessionId = id
+                installer.openSession(id).use { session ->
+                    session.openWrite("base.apk", 0, apk.length()).use { output ->
+                        apk.inputStream().use { input -> input.copyTo(output, 64 * 1024) }
+                        session.fsync(output)
+                    }
+                    val callback = Intent(activity, UpdateInstallReceiver::class.java)
+                    val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                    val pending = PendingIntent.getBroadcast(activity, id, callback, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+                    session.commit(pending.intentSender)
+                }
+                phase = "installer"
+            } catch (e: Exception) {
+                sessionId?.let { id -> try { activity.packageManager.packageInstaller.abandonSession(id) } catch (_: Exception) {} }
+                phase = "error"; message = e.message ?: "无法创建系统安装会话"
+                saved.edit().putString("phase", "error").putString("message", message).apply()
+            }
+        }
     }
     override fun onResume(activity: AppCompatActivity) {
         if (waitingForPermission && Build.VERSION.SDK_INT >= 26 && activity.packageManager.canRequestPackageInstalls()) {

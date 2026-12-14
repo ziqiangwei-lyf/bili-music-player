@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
 const base = new URL('../src-tauri/gen/android/app/src/main/', import.meta.url)
 const manifest = new URL('AndroidManifest.xml', base)
 let xml = await readFile(manifest, 'utf8')
@@ -7,6 +7,7 @@ if (!xml.includes('android.permission.ACCESS_NETWORK_STATE')) xml = xml.replace(
 if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) xml = xml.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><application')
 if (!xml.includes('android:enableOnBackInvokedCallback')) xml = xml.replace('<application', '<application android:enableOnBackInvokedCallback="true"')
 if (!xml.includes('${applicationId}.updates')) xml = xml.replace('</application>', `<provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>`)
+if (!xml.includes('UpdateInstallReceiver')) xml = xml.replace('</application>', '<receiver android:name="com.robin.bilimusic.sync.UpdateInstallReceiver" android:exported="false"/></application>')
 await writeFile(manifest, xml)
 await mkdir(new URL('res/xml/', base), { recursive: true })
 await writeFile(new URL('res/xml/network_security_config.xml', base), `<?xml version="1.0" encoding="utf-8"?>
@@ -45,3 +46,22 @@ await writeFile(new URL('res/xml/update_paths.xml', base), '<paths xmlns:android
 const nativeDir = new URL('java/com/robin/bilimusic/sync/', base)
 await mkdir(nativeDir, { recursive: true })
 await writeFile(new URL('UpdaterPlugin.kt', nativeDir), await readFile(new URL('../android/UpdaterPlugin.kt', import.meta.url), 'utf8'))
+
+await writeFile(new URL('UpdateInstallReceiver.kt', nativeDir), await readFile(new URL('../android/UpdateInstallReceiver.kt', import.meta.url), 'utf8'))
+
+// The hosted CI egress is repeatedly rate-limited by Maven Central.
+// Prefer Google's documented Central mirror; keep the canonical source as fallback.
+async function preferCentralMirror(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (['.gradle', 'build', '.idea'].includes(entry.name)) continue
+    const file = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory)
+    if (entry.isDirectory()) await preferCentralMirror(file)
+    else if (entry.name.endsWith('.gradle.kts')) {
+      const content = await readFile(file, 'utf8')
+      if (content.includes('mavenCentral()') && !content.includes('maven-central.storage-download.googleapis.com')) {
+        await writeFile(file, content.replaceAll('mavenCentral()', 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()'))
+      }
+    }
+  }
+}
+await preferCentralMirror(new URL('../src-tauri/gen/android/', import.meta.url))
