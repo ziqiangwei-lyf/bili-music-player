@@ -8,6 +8,7 @@ import { recommendationSeeds, librarySignature, filterRecommendations, recommend
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
 import { releaseApi, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
+import { countLibrarySongs } from './sync-summary.js'
 import { version as bundledVersion } from '../package.json'
 import './style.css'
 
@@ -889,14 +890,27 @@ function switchLocalLibrary(username) {
 function setConflict(snapshot) {
   conflict = snapshot
   $('sync-conflict').hidden = !snapshot
-  if (snapshot && !$('sync-dialog').open) $('sync-dialog').showModal()
+  if (snapshot && !$('cloud-dialog').open) { $('sync-dialog').close(); $('cloud-dialog').showModal() }
 }
 function setSyncStatus(message, tone = 'info') {
   $('sync-status').textContent = message
   $('sync-status').dataset.tone = tone
-  const label = conflict ? '处理同步冲突' : session ? '已登录 · ' + syncUser : '双端同步'
+  $('cloud-status').textContent = message
+  $('cloud-status').dataset.tone = tone
+  renderCloudSync()
+  const label = conflict ? '处理同步冲突' : '云端同步'
   $('sync-open').querySelector('span:last-child').textContent = label
   $('sync-open-mobile').setAttribute('aria-label', label)
+}
+function renderCloudSync() {
+  const last = readStorage(`qiyin:last-sync:${syncUser.toLowerCase()}`, null)
+  $('cloud-auto').textContent = session ? `自动同步已开启 · ${syncUser}` : '登录后自动同步'
+  $('cloud-count').textContent = session && last ? `曲库共 ${last.count} 首歌曲` : '尚无成功同步记录'
+  $('cloud-time').textContent = `最近成功同步：${session && last ? new Date(last.at).toLocaleString('zh-CN', { hour12: false }) : '暂无记录'}`
+  $('cloud-login').hidden = !!session
+  $('cloud-manual').disabled = !session || syncing || !!conflict
+  $('cloud-manual').setAttribute('aria-busy', String(syncing))
+  $('cloud-manual-label').textContent = syncing ? '正在同步…' : '立即同步'
 }
 function renderSyncForm() {
   const loggedIn = !!session
@@ -919,7 +933,7 @@ function renderSyncForm() {
     ? `已登录 ${syncUser}。收藏、歌单和最近播放会自动同步。`
     : authMode === 'register' ? '注册个人账号后，在手机和电脑上登录同一账号即可同步。'
       : '登录同一账号，自动同步你的收藏、歌单和最近播放。'
-  if (!$('sync-submit').disabled) $('sync-submit').textContent = authMode === 'register' ? '注册并同步' : '登录并同步'
+  if (!$('sync-submit').disabled) $('sync-submit').textContent = authMode === 'register' ? '注册' : '登录'
   $('sync-password').autocomplete = authMode === 'register' ? 'new-password' : 'current-password'
 }
 async function accountRequest(path, body, credential) {
@@ -962,6 +976,7 @@ async function syncLibrary() {
   const method = dirty ? 'PUT' : 'GET'
   const changesAtStart = changeNumber
   setSyncStatus('正在同步…')
+  renderCloudSync()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 12000)
   try {
@@ -1006,18 +1021,22 @@ async function syncLibrary() {
       if (dirty) queueSync()
     } else if (changesAtStart !== changeNumber) queueSync()
     else if (snapshot.revision !== revision) applyCloud(snapshot)
-    setSyncStatus('同步成功。', 'success')
+    if (dirty || changesAtStart !== changeNumber) { setSyncStatus('曲库有新改动，正在继续自动同步…'); return }
+    const count = countLibrarySongs(library)
+    localStorage.setItem(`qiyin:last-sync:${syncUser.toLowerCase()}`, JSON.stringify({ at: Date.now(), count }))
+    setSyncStatus(`同步成功，曲库共 ${count} 首歌曲（去重统计）。`, 'success')
   } catch (error) {
     if (key === activeKey) setSyncStatus(error.message || '同步失败，请检查网络。', 'error')
   } finally {
     clearTimeout(timeout)
     syncing = false
+    renderCloudSync()
     if (key && key !== activeKey) queueSync()
   }
 }
 $('sync-mode-login').onclick = () => { authMode = 'login'; renderSyncForm(); setSyncStatus('输入账号密码即可登录。') }
 $('sync-mode-register').onclick = () => { authMode = 'register'; renderSyncForm(); setSyncStatus('设置账号和至少 6 位密码。') }
-$('sync-open').onclick = () => {
+$('account-open').onclick = () => {
   $('sync-user').value = syncUser
   $('sync-password').value = ''
   $('sync-new-password').value = $('sync-confirm-password').value = ''
@@ -1028,7 +1047,14 @@ $('sync-open').onclick = () => {
   if (session) { setSyncStatus('已连接。'); return }
   setSyncStatus(authMode === 'register' ? '设置账号和至少 6 位密码。' : '输入账号密码即可登录。')
 }
+$('sync-open').onclick = () => {
+  renderCloudSync()
+  if (!session) $('cloud-status').textContent = '请先通过账号入口登录，之后曲库会自动同步。'
+  $('cloud-dialog').showModal()
+}
 $('sync-open-mobile').onclick = () => $('sync-open').click()
+$('cloud-login').onclick = () => { $('cloud-dialog').close(); $('account-open').click() }
+$('cloud-manual').onclick = () => void syncLibrary()
 $('sync-edit-password').onclick = () => {
   passwordEditing = !passwordEditing
   $('sync-new-password').value = $('sync-confirm-password').value = ''
@@ -1132,6 +1158,7 @@ if (platform) {
     lastCheck = Date.now()
     if (manual) {
       $('sync-dialog').close()
+      $('cloud-dialog').close()
       if (!dialog.open) dialog.showModal()
       $('update-status').textContent = '正在检查更新…'
       $('update-download').hidden = true

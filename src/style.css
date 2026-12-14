@@ -201,3 +201,11 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 @media(min-width:761px) and (max-width:950px){.hero p{display:none}.dock{grid-template-columns:minmax(135px,1fr) minmax(250px,1.3fr) 174px;gap:8px;padding-inline:12px}.dock-tools{width:174px;gap:5px}.dock-tools output{min-width:28px}}
 @media(min-width:1250px){.recommendation-list{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:760px){#volume-value{display:none}}
+.account-open{flex:none;font-size:12px;min-height:40px;color:var(--red)}
+#cloud-dialog{width:min(430px,calc(100vw - 32px));padding:26px;border:1px solid var(--line);border-radius:20px}
+.cloud-heading{display:flex;gap:12px;align-items:center;margin-bottom:22px}.cloud-heading h2{font-size:22px}.cloud-heading p{font-size:12px;color:var(--muted);margin-top:5px}.cloud-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--red-soft);color:var(--red)}
+.cloud-summary{padding:18px;background:var(--surface);border-radius:14px;margin-bottom:16px}.cloud-summary>span{display:block;font-size:12px;color:var(--muted)}.cloud-summary strong{display:block;font-size:20px;margin:10px 0}.cloud-summary p{font-size:12px;color:var(--muted);line-height:1.7}#cloud-status{margin-bottom:16px}#cloud-login,#cloud-manual,#cloud-dialog #update-open-mobile{width:100%;margin-bottom:10px}
+.cloud-manual{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:650}.sync-spinner{display:none;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}.cloud-manual[aria-busy="true"] .sync-spinner{display:inline-block;animation:sync-spin .8s linear infinite}.cloud-manual:disabled{opacity:.65}
+@keyframes sync-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.cloud-manual[aria-busy="true"] .sync-spinner{animation:none}}
+@media(max-width:760px){#cloud-dialog{position:fixed;inset:auto 0 0;width:100%;max-width:none;max-height:calc(100dvh - 16px);margin:0;padding:24px 20px calc(18px + env(safe-area-inset-bottom));border:0;border-radius:22px 22px 0 0}.account-open{position:absolute;top:18px;right:18px}.topbar h1{padding-right:60px}}
