@@ -86,6 +86,7 @@ const icons = {
   heart: '<path d="M20.8 5.8c-2-2-5.1-1.8-7 .2L12 7.7 10.2 6C8.3 4 5.2 3.8 3.2 5.8c-2.1 2-1.9 5.2.1 7.2l8.7 8 8.7-8c2-2 2.2-5.2.1-7.2z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   remove: '<path d="M5 12h14"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
 }
 function icon(name) { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>` }
 function node(tag, cls, text) {
@@ -187,12 +188,11 @@ function renderCollection() {
     name.setAttribute('aria-label', `播放 ${track.title}`)
     name.replaceChildren(node('strong', '', displayTitle(track)), node('small', '', track.artist))
     const liked = library.favorites.some(item => item.bvid === track.bvid)
-    const favorite = button(liked ? '取消收藏' : '收藏', () => toggleFavorite(track), 'heart')
-    favorite.setAttribute('aria-pressed', String(liked))
-    const add = button('加入歌单', () => playlistDialog(track))
-    add.className = 'track-add'
-    add.append(node('span', 'track-add-icon'))
-    add.lastChild.innerHTML = icon('plus')
+    const favorite = tab === 'favorites' ? button('从我喜欢移除', () => toggleFavorite(track), 'trash') :
+      button(liked ? '取消收藏' : '收藏', () => toggleFavorite(track), 'heart')
+    if (tab !== 'favorites') favorite.setAttribute('aria-pressed', String(liked))
+    const add = button('加入歌单', () => playlistDialog(track), 'plus')
+    add.classList.add('track-add')
     const remove = tab === 'playlists' ? button('从歌单移除', () => {
         const list = library.playlists.find(list => list.id === selectedPlaylist)
         if (!list) return
@@ -249,6 +249,7 @@ function formatTime(seconds) {
 function renderCurrentFavorite() {
   const track = current(), liked = !!track && library.favorites.some(item => item.bvid === track.bvid)
   $('current-favorite').disabled = !track
+  $('current-add').disabled = !track
   $('current-favorite').setAttribute('aria-pressed', String(liked))
   $('current-favorite').setAttribute('aria-label', liked ? '从我喜欢移除' : '添加到我喜欢')
   $('current-favorite').title = liked ? '从我喜欢移除' : '添加到我喜欢'
@@ -955,6 +956,7 @@ $('play').onclick = () => {
 }
 $('current-favorite').innerHTML = icon('heart')
 $('current-favorite').onclick = () => { if (current()) toggleFavorite(current()) }
+$('current-add').onclick = () => { if (current()) playlistDialog(current()) }
 function applyPlaybackMode() {
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   $('mode').textContent = modeLabel[mode]
