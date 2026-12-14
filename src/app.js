@@ -1296,11 +1296,14 @@ if (platform) {
   let cachedAt = 0
   let downloading = false
   let installationReady = false
+  let failedChecks = 0
+  let retryTimer
   const dialog = $('update-dialog')
   $('update-open').hidden = false
   function showUpdate(release, currentVersion, manual, cached = false) {
     update = availableUpdate(release, currentVersion, platform)
     $('update-open').textContent = '检查更新'
+    $('update-notice').hidden = true
     if (update) {
       $('update-status').textContent = `发现栖音 ${update.version}。当前版本 ${currentVersion}。${platform === 'Android' ? '下载完成后将打开系统安装界面。' : '点击下载新版。'}${cached ? '（使用最近成功检查结果）' : ''}`
       $('update-download').hidden = false
@@ -1314,6 +1317,7 @@ if (platform) {
       if (!dialog.open) dialog.showModal()
     }
     if (checking || downloading) return
+    clearTimeout(retryTimer)
     checking = true
     lastCheck = Date.now()
     $('update-status').textContent = '正在检查更新…'
@@ -1324,18 +1328,30 @@ if (platform) {
     try {
       if (cachedRelease && Date.now() - cachedAt < 5 * 60000) { showUpdate(cachedRelease, currentVersion, manual, true); return }
       const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Qiyin/${bundledVersion} (${platform})` }, signal: controller.signal })
-      if (!response.ok) throw new Error(response.status === 403 || response.status === 429 ? '版本服务请求过于频繁，请稍后重试' : `版本服务返回 HTTP ${response.status}`)
-      cachedRelease = await response.json(); cachedAt = Date.now()
+      if (!response.ok) {
+        const error = new Error(response.status === 403 || response.status === 429 ? '当前网络的更新服务请求被限制，可切换网络后重试' : `版本服务返回 HTTP ${response.status}`)
+        error.rateLimited = response.status === 403 || response.status === 429
+        throw error
+      }
+      cachedRelease = await response.json(); cachedAt = Date.now(); failedChecks = 0
       showUpdate(cachedRelease, currentVersion, manual)
     } catch (error) {
       if (cachedRelease && availableUpdate(cachedRelease, currentVersion, platform)) showUpdate(cachedRelease, currentVersion, manual, true)
       else {
         $('update-open').textContent = '检查更新 · 点击重试'
-        if (manual) $('update-status').textContent = updateErrorMessage(error)
+        failedChecks++
+        const message = updateErrorMessage(error)
+        $('update-notice-text').textContent = message + ' 切换网络或 VPN 后可重新检查。'
+        $('update-notice').hidden = false
+        if (manual) $('update-status').textContent = message
+        if (!error?.rateLimited && failedChecks <= 3) {
+          retryTimer = setTimeout(() => { if (!document.hidden) void checkUpdate() }, [5000, 15000, 45000][failedChecks - 1])
+        }
       }
     } finally { clearTimeout(timeout); checking = false }
   }
   $('update-open').onclick = () => void checkUpdate(true)
+  $('update-retry').onclick = () => { failedChecks = 0; void checkUpdate(true) }
   $('update-download').onclick = async () => {
     if (!update || downloading) return
     if (platform !== 'Android') {
@@ -1354,12 +1370,20 @@ if (platform) {
     $('update-progress').removeAttribute('value')
     try {
       await invoke('android_update', { action: 'download', url: update.url, digest: update.digest })
+      let previousBytes = null, previousAt = performance.now(), speed = 0
       while (true) {
         const status = await invoke('android_update', { action: 'status' })
         if (status.phase === 'error') throw new Error(status.message)
         if (status.total > 0) $('update-progress').value = status.received / status.total
+        const now = performance.now()
+        if (previousBytes !== null) {
+          const rate = Math.max(0, status.received - previousBytes) / Math.max(.1, (now - previousAt) / 1000)
+          speed = .4 * rate + .6 * speed
+        }
+        previousBytes = status.received; previousAt = now
+        const rateLabel = speed >= 1048576 ? `${(speed / 1048576).toFixed(1)} MB/s` : `${Math.round(speed / 1024)} KB/s`
         const size = `${(status.received / 1048576).toFixed(1)} MB`
-        $('update-status').textContent = status.total > 0 ? `正在下载 ${Math.min(100, Math.floor(100 * status.received / status.total))}% · ${size} / ${(status.total / 1048576).toFixed(1)} MB` : `正在下载 · ${size}`
+        $('update-status').textContent = status.total > 0 ? `${status.message || '正在下载'} ${Math.min(100, Math.floor(100 * status.received / status.total))}% · ${size} / ${(status.total / 1048576).toFixed(1)} MB · ${rateLabel}` : `${status.message || '正在下载'} · ${size} · ${rateLabel}`
         if (status.phase === 'ready') {
           installationReady = true
           $('update-progress').value = 1
@@ -1377,7 +1401,7 @@ if (platform) {
       $('update-download').textContent = installationReady ? '继续安装' : '重新下载'
     }
   }
-  const checkWhenActive = () => { if (!document.hidden && Date.now() - lastCheck > 60000) void checkUpdate() }
+  const checkWhenActive = () => { if (!document.hidden && Date.now() - lastCheck > (failedChecks ? 10000 : 60000)) void checkUpdate() }
   window.addEventListener('focus', checkWhenActive)
   window.addEventListener('online', checkWhenActive)
   document.addEventListener('visibilitychange', checkWhenActive)
