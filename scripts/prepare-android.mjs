@@ -3,6 +3,9 @@ const base = new URL('../src-tauri/gen/android/app/src/main/', import.meta.url)
 const manifest = new URL('AndroidManifest.xml', base)
 let xml = await readFile(manifest, 'utf8')
 if (!xml.includes('android:networkSecurityConfig=')) xml = xml.replace('<application', '<application android:networkSecurityConfig="@xml/network_security_config"')
+if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) xml = xml.replace('<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><application')
+if (!xml.includes('android:enableOnBackInvokedCallback')) xml = xml.replace('<application', '<application android:enableOnBackInvokedCallback="true"')
+if (!xml.includes('${applicationId}.updates')) xml = xml.replace('</application>', `<provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>`)
 await writeFile(manifest, xml)
 await mkdir(new URL('res/xml/', base), { recursive: true })
 await writeFile(new URL('res/xml/network_security_config.xml', base), `<?xml version="1.0" encoding="utf-8"?>
@@ -36,3 +39,8 @@ if (!build.includes('create("release")')) {
   build = build.replace('getByName("release") {', 'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")')
 }
 await writeFile(gradle, build)
+
+await writeFile(new URL('res/xml/update_paths.xml', base), '<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="updates" path="updates/"/></paths>')
+const nativeDir = new URL('java/com/robin/bilimusic/sync/', base)
+await mkdir(nativeDir, { recursive: true })
+await writeFile(new URL('UpdaterPlugin.kt', nativeDir), await readFile(new URL('../android/UpdaterPlugin.kt', import.meta.url), 'utf8'))

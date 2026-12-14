@@ -143,7 +143,7 @@
   </dialog>
   <dialog id="update-dialog" aria-labelledby="update-title">
     <h2 id="update-title">版本更新</h2>
-    <p id="update-status" role="status" aria-live="polite">正在检查更新…</p>
+    <p id="update-status" role="status" aria-live="polite">正在检查更新…</p><progress id="update-progress" max="1" aria-label="更新下载进度" hidden></progress>
     <div class="dialog-actions"><button type="button" data-close="update-dialog">稍后</button><button id="update-download" class="primary" type="button" hidden>下载新版</button></div>
   </dialog>
   <script src="/vendor/listen1/howler.core.min.js"></script>

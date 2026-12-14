@@ -23,7 +23,7 @@ export function availableUpdate(release, current, platform) {
   const filename = `Qiyin_${version}_${platform}.${platform === 'Android' ? 'apk' : 'exe'}`
   const asset = release.assets?.find(item => item.name === filename)
   if (!asset?.browser_download_url) return null
-  return { version, url: asset.browser_download_url, filename }
+  return { version, url: asset.browser_download_url, filename, digest: String(asset.digest || '').replace(/^sha256:/, '') }
 }
 
 export function updateErrorMessage(error) {

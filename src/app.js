@@ -1,4 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricFill, lyricIndex, seekWithoutRestart } from './playback.js'
@@ -93,8 +93,11 @@ function button(label, onClick, glyph) {
   item.onclick = onClick
   return item
 }
+const navigationStack = []
+let restoringNavigation = false
 const tabs = { discover: '搜索结果', favorites: '我的收藏', playlists: '我的歌单', history: '最近播放' }
 function chooseTab(key, keepSearch = false) {
+  if (!restoringNavigation && key !== tab) { navigationStack.push({ tab, selectedPlaylist }); if (navigationStack.length > 30) navigationStack.shift() }
   if (key === 'discover' && !keepSearch) {
     request?.abort(); request = null
     query = ''; results = []; page = 0; pages = 0
@@ -395,6 +398,31 @@ function setNowOpen(open, updateHistory = true) {
     renderRecommendations()
     scheduleRecommendations()
   }
+}
+function handleAppBack() {
+  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
+  if (dialog) { dialog.close(); return }
+  if (document.body.classList.contains('show-now-playing')) { setNowOpen(false); return }
+  if (query || $('keyword').value.trim()) { chooseTab('discover'); return }
+  const previous = navigationStack.pop()
+  if (previous) {
+    restoringNavigation = true
+    selectedPlaylist = previous.selectedPlaylist
+    chooseTab(previous.tab)
+    restoringNavigation = false
+    return
+  }
+  if (tab !== 'discover') { chooseTab('discover'); navigationStack.length = 0; return }
+  if (platform === 'Android') void invoke('android_update', { action: 'background' })
+}
+for (const dialog of document.querySelectorAll('dialog')) {
+  let outside = false
+  const isOutside = event => { const r = dialog.getBoundingClientRect(); return event.target === dialog && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) }
+  dialog.addEventListener('pointerdown', event => { outside = isOutside(event) })
+  dialog.addEventListener('pointerup', event => { if (outside && isOutside(event)) dialog.close(); outside = false })
+}
+if (platform === 'Android') {
+  void import('@tauri-apps/api/app').then(({ onBackButtonPress }) => onBackButtonPress(handleAppBack)).catch(error => console.error('Unable to register Android back navigation', error))
 }
 $('now-close').onclick = () => setNowOpen(false)
 function showLyrics(show) {
@@ -1159,51 +1187,94 @@ if (platform) {
   let update = null
   let checking = false
   let lastCheck = 0
+  let cachedRelease = null
+  let cachedAt = 0
+  let downloading = false
+  let installationReady = false
   const dialog = $('update-dialog')
   $('update-open').hidden = false
   $('update-open-mobile').hidden = false
+  function showUpdate(release, currentVersion, manual, cached = false) {
+    update = availableUpdate(release, currentVersion, platform)
+    $('update-open-mobile').textContent = '检查版本更新'
+    $('update-open').textContent = '检查更新'
+    if (update) {
+      $('update-status').textContent = `发现栖音 ${update.version}。当前版本 ${currentVersion}。${platform === 'Android' ? '下载完成后将打开系统安装界面。' : '点击下载新版。'}${cached ? '（使用最近成功检查结果）' : ''}`
+      $('update-download').hidden = false
+      $('update-download').textContent = '下载并更新'
+      if (!dialog.open) dialog.showModal()
+    } else if (manual) $('update-status').textContent = `栖音 ${currentVersion} 已是最新版本。${cached ? '（最近检查结果）' : ''}`
+  }
   async function checkUpdate(manual = false) {
-    if (checking) return
+    if (manual) {
+      $('sync-dialog').close(); $('cloud-dialog').close()
+      if (!dialog.open) dialog.showModal()
+    }
+    if (checking || downloading) return
     checking = true
     lastCheck = Date.now()
-    if (manual) {
-      $('sync-dialog').close()
-      $('cloud-dialog').close()
-      if (!dialog.open) dialog.showModal()
-      $('update-status').textContent = '正在检查更新…'
-      $('update-download').hidden = true
-    }
+    $('update-status').textContent = '正在检查更新…'
+    $('update-download').hidden = true
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 10000)
+    const timeout = setTimeout(() => controller.abort(), 15000)
+    const currentVersion = bundledVersion
     try {
-      const { getVersion } = await import('@tauri-apps/api/app')
-      const currentVersion = await getVersion().catch(() => bundledVersion)
-      const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json' }, signal: controller.signal })
-      if (!response.ok) throw new Error(`检查更新失败（${response.status}）`)
-      update = availableUpdate(await response.json(), currentVersion, platform)
-      $('update-open-mobile').textContent = '检查版本更新'
-      $('update-open').textContent = '检查更新'
-      if (update) {
-        $('update-status').textContent = `发现栖音 ${update.version}。当前版本 ${currentVersion}，点击下载后按系统提示安装；曲库数据会保留。`
-        $('update-download').hidden = false
-        if (!dialog.open) dialog.showModal()
-      } else if (manual) $('update-status').textContent = `栖音 ${currentVersion} 已是最新版本。`
+      if (cachedRelease && Date.now() - cachedAt < 5 * 60000) { showUpdate(cachedRelease, currentVersion, manual, true); return }
+      const response = await fetchNative(releaseApi, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Qiyin/${bundledVersion} (${platform})` }, signal: controller.signal })
+      if (!response.ok) throw new Error(response.status === 403 || response.status === 429 ? '版本服务请求过于频繁，请稍后重试' : `版本服务返回 HTTP ${response.status}`)
+      cachedRelease = await response.json(); cachedAt = Date.now()
+      showUpdate(cachedRelease, currentVersion, manual)
     } catch (error) {
-      const message = updateErrorMessage(error)
-      $('update-open-mobile').textContent = '检查版本更新 · 上次检查失败，可重试'
-      $('update-open').textContent = '更新检查失败 · 重试'
-      if (manual) $('update-status').textContent = message
+      if (cachedRelease && availableUpdate(cachedRelease, currentVersion, platform)) showUpdate(cachedRelease, currentVersion, manual, true)
+      else {
+        $('update-open-mobile').textContent = '检查版本更新 · 点击重试'
+        $('update-open').textContent = '检查更新 · 点击重试'
+        if (manual) $('update-status').textContent = updateErrorMessage(error)
+      }
     } finally { clearTimeout(timeout); checking = false }
   }
   $('update-open').onclick = () => void checkUpdate(true)
   $('update-open-mobile').onclick = () => void checkUpdate(true)
   $('update-download').onclick = async () => {
-    if (!update) return
-    try {
+    if (!update || downloading) return
+    if (platform !== 'Android') {
       const { openUrl } = await import('@tauri-apps/plugin-opener')
-      await openUrl(update.url)
-      $('update-status').textContent = platform === 'Android' ? '已打开 APK 下载页。下载完成后，按系统提示安装新版。' : '已打开 Windows 安装包下载页。下载完成后运行安装程序。'
-    } catch { $('update-status').textContent = '无法打开下载链接，请稍后重试。' }
+      await openUrl(update.url); return
+    }
+    if (installationReady) {
+      try { await invoke('android_update', { action: 'install' }); $('update-status').textContent = '请按系统提示授权安装；授权后将打开安装确认。' }
+      catch (error) { $('update-status').textContent = updateErrorMessage(error) }
+      return
+    }
+    downloading = true
+    $('update-download').disabled = true
+    $('update-download').textContent = '正在下载…'
+    $('update-progress').hidden = false
+    $('update-progress').removeAttribute('value')
+    try {
+      await invoke('android_update', { action: 'download', url: update.url, digest: update.digest })
+      while (true) {
+        const status = await invoke('android_update', { action: 'status' })
+        if (status.phase === 'error') throw new Error(status.message)
+        if (status.total > 0) $('update-progress').value = status.received / status.total
+        const size = `${(status.received / 1048576).toFixed(1)} MB`
+        $('update-status').textContent = status.total > 0 ? `正在下载 ${Math.min(100, Math.floor(100 * status.received / status.total))}% · ${size} / ${(status.total / 1048576).toFixed(1)} MB` : `正在下载 · ${size}`
+        if (status.phase === 'ready') {
+          installationReady = true
+          $('update-progress').value = 1
+          $('update-status').textContent = '下载及安全校验完成，正在打开系统安装界面…'
+          const result = await invoke('android_update', { action: 'install' })
+          if (result.phase === 'permission') $('update-status').textContent = '请允许栖音安装应用。授权返回后会自动打开安装界面。'
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+    } catch (error) { $('update-status').textContent = updateErrorMessage(error) }
+    finally {
+      downloading = false
+      $('update-download').disabled = false
+      $('update-download').textContent = installationReady ? '继续安装' : '重新下载'
+    }
   }
   const checkWhenActive = () => { if (!document.hidden && Date.now() - lastCheck > 60000) void checkUpdate() }
   window.addEventListener('focus', checkWhenActive)

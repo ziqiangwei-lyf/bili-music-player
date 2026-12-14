@@ -1,0 +1,132 @@
+package com.robin.bilimusic.sync
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+@InvokeArg
+class UpdateArgs { var action: String = "status"; var url: String = ""; var digest: String = "" }
+
+@TauriPlugin
+class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var phase = "idle"
+    @Volatile private var received = 0L
+    @Volatile private var total = 0L
+    @Volatile private var message = ""
+    private var waitingForPermission = false
+    private val apk get() = File(activity.cacheDir, "updates/qiyin-update.apk")
+    private fun result() = JSObject().apply {
+        put("phase", phase); put("received", received); put("total", total); put("message", message)
+    }
+    @Command
+    fun update(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(UpdateArgs::class.java)
+            when (args.action) {
+                "download" -> {
+                    require(Regex("https://github.com/ziqiangwei-lyf/bili-music-player/releases/download/v[0-9.]+/Qiyin_[0-9.]+_Android\\.apk").matches(args.url)) { "无效的更新地址" }
+                    require(Regex("[a-fA-F0-9]{64}").matches(args.digest)) { "缺少安装包校验信息，请重新检查更新" }
+                    if (phase != "downloading") {
+                        phase = "downloading"; received = 0; total = 0; message = ""
+                        executor.execute { download(args.url, args.digest) }
+                    }
+                }
+                "install" -> { require(phase == "ready" || phase == "permission" || phase == "installer") { "请先下载更新" }; install() }
+                "background" -> activity.moveTaskToBack(true)
+                "status" -> {}
+                else -> error("未知的更新操作")
+            }
+            invoke.resolve(result())
+        } catch (e: Exception) { invoke.reject(e.message ?: "更新操作失败") }
+    }
+    private fun download(source: String, digest: String) {
+        try {
+            apk.parentFile!!.mkdirs()
+            val partial = File(apk.parentFile, "download.part")
+            var address = source
+            var connection: HttpURLConnection? = null
+            for (redirect in 0..6) {
+                val url = URL(address)
+                require(url.protocol == "https" && url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) { "更新下载跳转异常" }
+                val request = url.openConnection() as HttpURLConnection
+                request.connectTimeout = 15000; request.readTimeout = 20000; request.instanceFollowRedirects = false
+                request.setRequestProperty("User-Agent", "Qiyin-Android-Updater")
+                val code = request.responseCode
+                if (code in 300..399) {
+                    address = URL(url, request.getHeaderField("Location") ?: error("缺少下载跳转地址")).toString()
+                    request.disconnect()
+                } else { require(code == 200) { "下载失败（HTTP $code）" }; connection = request; break }
+            }
+            val request = connection ?: error("下载跳转次数过多")
+            try {
+                total = request.contentLengthLong
+                require(total <= 150L * 1024 * 1024) { "安装包大小异常" }
+                val hash = MessageDigest.getInstance("SHA-256")
+                request.inputStream.use { input -> partial.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val size = input.read(buffer); if (size < 0) break
+                        received += size
+                        require(received <= 150L * 1024 * 1024) { "安装包大小异常" }
+                        output.write(buffer, 0, size); hash.update(buffer, 0, size)
+                    }
+                } }
+                require(total <= 0 || received == total) { "下载不完整，请重试" }
+                val actual = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                require(actual.equals(digest, true)) { "安装包校验失败，请重试" }
+                checkPackage(partial)
+                if (apk.exists()) apk.delete()
+                require(partial.renameTo(apk)) { "无法保存更新文件" }
+                phase = "ready"
+            } finally { request.disconnect() }
+        } catch (e: Exception) { phase = "error"; message = e.message ?: "下载失败" }
+    }
+    @Suppress("DEPRECATION")
+    private fun checkPackage(file: File) {
+        val pm = activity.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val next = pm.getPackageArchiveInfo(file.path, flags) ?: error("无法解析安装包")
+        val current = pm.getPackageInfo(activity.packageName, flags)
+        require(next.packageName == activity.packageName) { "更新包名不匹配" }
+        val nextCode = if (Build.VERSION.SDK_INT >= 28) next.longVersionCode else next.versionCode.toLong()
+        val currentCode = if (Build.VERSION.SDK_INT >= 28) current.longVersionCode else current.versionCode.toLong()
+        require(nextCode > currentCode) { "此安装包不是更新的版本" }
+        val nextSignatures = if (Build.VERSION.SDK_INT >= 28) next.signingInfo!!.apkContentsSigners else next.signatures!!
+        val currentSignatures = if (Build.VERSION.SDK_INT >= 28) current.signingInfo!!.apkContentsSigners else current.signatures!!
+        require(nextSignatures.size == currentSignatures.size && nextSignatures.all { n -> currentSignatures.any { it == n } }) { "安装包签名与当前应用不一致" }
+    }
+    private fun install() {
+        if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+            phase = "permission"; waitingForPermission = true
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+            return
+        }
+        waitingForPermission = false
+        checkPackage(apk)
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
+        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        phase = "installer"
+    }
+    override fun onResume(activity: AppCompatActivity) {
+        if (waitingForPermission && Build.VERSION.SDK_INT >= 26 && activity.packageManager.canRequestPackageInstalls()) {
+            try { install() } catch (e: Exception) { phase = "error"; message = e.message ?: "无法打开安装界面" }
+        }
+    }
+}
