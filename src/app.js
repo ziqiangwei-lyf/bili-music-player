@@ -1360,7 +1360,7 @@ if (platform) {
     }
     if (installationReady) {
       try { await invoke('android_update', { action: 'install' }); $('update-status').textContent = '请按系统提示授权安装；授权后将打开安装确认。' }
-      catch (error) { $('update-status').textContent = updateErrorMessage(error) }
+      catch (error) { $('update-status').textContent = `无法打开安装界面：${typeof error === 'string' ? error : error?.message || '请稍后重试'}` }
       return
     }
     downloading = true
@@ -1394,7 +1394,7 @@ if (platform) {
         }
         await new Promise(resolve => setTimeout(resolve, 500))
       }
-    } catch (error) { $('update-status').textContent = updateErrorMessage(error) }
+    } catch (error) { $('update-status').textContent = `下载更新失败：${typeof error === 'string' ? error : error?.message || '请切换网络后重试'}` }
     finally {
       downloading = false
       $('update-download').disabled = false
