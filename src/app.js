@@ -1352,6 +1352,14 @@ if (platform) {
   }
   $('update-open').onclick = () => void checkUpdate(true)
   $('update-retry').onclick = () => { failedChecks = 0; void checkUpdate(true) }
+  $('update-reconnect').onclick = async () => {
+    $('update-reconnect').disabled = true
+    try {
+      await invoke('android_update', { action: 'reconnect' })
+      $('update-status').textContent = '正在断开旧连接，将从已下载的位置继续…'
+    } catch (error) { $('update-status').textContent = `重连失败：${typeof error === 'string' ? error : error?.message || '请稍后重试'}` }
+    finally { setTimeout(() => { $('update-reconnect').disabled = false }, 1500) }
+  }
   $('update-download').onclick = async () => {
     if (!update || downloading) return
     if (platform !== 'Android') {
@@ -1367,12 +1375,15 @@ if (platform) {
     $('update-download').disabled = true
     $('update-download').textContent = '正在下载…'
     $('update-progress').hidden = false
+    $('update-reconnect').hidden = false
+    $('update-network').hidden = false
     $('update-progress').removeAttribute('value')
     try {
       await invoke('android_update', { action: 'download', url: update.url, digest: update.digest })
       let previousBytes = null, previousAt = performance.now(), speed = 0
       while (true) {
         const status = await invoke('android_update', { action: 'status' })
+        $('update-network').textContent = `系统报告的连接：${status.network || '系统网络'}。切换 VPN 或节点后，可点击重连；若仍很慢，请确认 VPN 已代理栖音。`
         if (status.phase === 'error') throw new Error(status.message)
         if (status.total > 0) $('update-progress').value = status.received / status.total
         const now = performance.now()
@@ -1398,6 +1409,7 @@ if (platform) {
     finally {
       downloading = false
       $('update-download').disabled = false
+      $('update-reconnect').hidden = true
       $('update-download').textContent = installationReady ? '继续安装' : '重新下载'
     }
   }
