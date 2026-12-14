@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { playCount } from './recommendations.js'
 const native = isTauri()
 // Match the extension request instead of sending the app's tauri:// Origin.
 const apiHeaders = { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/', Cookie: 'buvid3=0', Origin: '' }
@@ -10,10 +11,19 @@ window.listen1Api = async input => {
   try { return await requestBilibili(url.href, signal) }
   catch (error) { error.listen1Url = url.href; throw error }
 }
-async function requestBilibili(url, signal) {
+let recommendationRetryAt = 0
+async function requestBilibili(url, signal, recommendation = false) {
+  const limited = 'B站暂时限制了推荐请求，请约两分钟后重试，现有缓存仍可使用。'
+  if (recommendation && Date.now() < recommendationRetryAt) throw new Error(limited)
   const response = native ? await (await import('@tauri-apps/plugin-http')).fetch(url, { headers: apiHeaders, signal }) :
     await fetch('/__listen1-api?url=' + encodeURIComponent(url), { signal })
-  if (!response.ok) throw new Error(`Bilibili HTTP ${response.status}`)
+  if (!response.ok) {
+    if (recommendation && [412, 429].includes(response.status)) {
+      recommendationRetryAt = Date.now() + 120000
+      throw new Error(limited)
+    }
+    throw new Error(`Bilibili HTTP ${response.status}`)
+  }
   const data = await response.json()
   if (data.code !== 0 || !data.data) throw new Error(data.message || `Bilibili ${data.code}`)
   return { data }
@@ -21,21 +31,21 @@ async function requestBilibili(url, signal) {
 // Related-video requests have their own signal/error path, independent of the original search adapter.
 export async function relatedMusic(bvid, { signal } = {}) {
   if (!/^BV[\da-zA-Z]{10}$/.test(bvid)) throw new Error('Invalid video')
-  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/archive/related?' + new URLSearchParams({ bvid }), signal)
+  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/archive/related?' + new URLSearchParams({ bvid }), signal, true)
   if (!Array.isArray(data.data)) throw new Error('Invalid recommendations')
   return data.data.slice(0, 40).filter(item => item.bvid && item.title && item.pic && item.owner).map(item => {
     const track = window.listen1Bilibili.bi_convert_song2({ ...item, author: item.owner.name || '', mid: item.owner.mid })
     const seconds = Number(item.duration) || 0
-    return { ...track, img_url: coverUrl(track.img_url), bvid: item.bvid, cover: coverUrl(track.img_url), seconds, category: item.tname || item.tnamev2 || '',
+    return { ...track, img_url: coverUrl(track.img_url), bvid: item.bvid, cover: coverUrl(track.img_url), seconds, plays: playCount(item.stat?.view), category: item.tname || item.tnamev2 || '',
       duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '' }
   })
 }
 // Independent category discovery requests never replace foreground search's activeSignal.
 export async function categoryMusic(keyword, page = 1, { signal } = {}) {
-  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/search/type?' + new URLSearchParams({ search_type: 'video', keyword, page: String(page), page_size: '42', duration: '1' }), signal)
+  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/search/type?' + new URLSearchParams({ search_type: 'video', keyword, page: String(page), page_size: '42', duration: '1', order: 'click' }), signal, true)
   return (data.data.result || []).filter(item => item.bvid && item.title && item.pic).map(item => {
     const track = window.listen1Bilibili.bi_convert_song2(item)
-    return { ...track, bvid: item.bvid, cover: coverUrl(track.img_url), img_url: coverUrl(track.img_url), category: item.typename || '',
+    return { ...track, bvid: item.bvid, cover: coverUrl(track.img_url), img_url: coverUrl(track.img_url), category: item.typename || '', plays: playCount(item.play),
       seconds: String(item.duration || '').split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0), duration: item.duration || '' }
   })
 }

@@ -44,25 +44,27 @@ export function chooseLyrics(records, track, duration) {
     if (!exact && !included) return null
     const artistMatch = artist.length >= 2 && context.includes(artist)
     const difference = Math.abs(Number(record.duration) - duration)
-    const timed = Number.isFinite(difference) && difference <= 1.5
+    const timed = Number.isFinite(difference) && difference <= 4.5
     const timedLines = wordTimedLines(record)
-    const lines = timedLines.length ? timedLines :
-      typeof record.syncedLyrics === 'string' && record.syncedLyrics.length <= 128000 ? parseLyrics(record.syncedLyrics).slice(0, 1500) : []
+    const lines = (timedLines.length ? timedLines :
+      typeof record.syncedLyrics === 'string' && record.syncedLyrics.length <= 128000 ? parseLyrics(record.syncedLyrics).slice(0, 1500) : [])
+      .filter(line => line.at <= duration + 1.5)
     const version = [/live|现场|演唱会/i, /remix|混音|DJ版/i, /cover|翻唱/i, /sped up|slowed|加速|慢速/i].every(tag => tag.test(track.title) === tag.test(record.trackName + ' ' + record.albumName))
     const synced = timed && version && lines.length > 1 && lines.at(-1).at <= duration + 1.5
     const wordCoverage = lines.filter(hasWordTimings).length / Math.max(1, lines.filter(line => line.text.trim()).length)
-    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -20) + (synced ? 8 + 30 * wordCoverage : 0) - Math.min(20, difference / 5 || 0) }
+    return { record, lines, synced, score: (exact ? 50 : 35) + (artistMatch ? 30 : 0) + (timed ? 25 : 0) + (version ? 6 : -20) + (synced ? 8 + (difference <= 1.5 ? 30 * wordCoverage : 0) : 0) - Math.min(20, difference / 5 || 0) }
   }).filter(Boolean).sort((a, b) => b.score - a.score || Number(a.record.id) - Number(b.record.id))
   const best = ranked[0]
   if (!best || best.score < 55) return null
   const { record, lines, synced } = best
+  const matchingLines = Math.abs(Number(record.duration) - duration) <= 1.5 ? lines : lines.map(line => ({ ...line, words: [] }))
   return { id: record.id, title: record.trackName, artist: record.artistName, duration,
-    instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? lines : [], wordTimingChecked: true, timingVersion: 2,
+    source: record.source || 'LRCLIB', instrumental: hints.instrumental || !!record.instrumental, lines: hints.instrumental ? [] : synced ? matchingLines : [], wordTimingChecked: true, timingVersion: 3,
     plain: hints.instrumental ? '' : String(record.plainLyrics || '').slice(0, 64000) }
 }
 
 let retryAt = 0
-export function createLyricsLookup(fetcher = fetch) {
+function createLrclibLookup(fetcher) {
   return async (track, duration, signal) => {
     if (Date.now() < retryAt) throw new Error('歌词服务繁忙，请稍后重试')
     const records = new Map()
@@ -89,5 +91,49 @@ export function createLyricsLookup(fetcher = fetch) {
       if (selected?.lines.length || selected?.instrumental) return selected
     }
     return chooseLyrics([...records.values()], track, duration)
+  }
+}
+
+let neteaseRetryAt = 0
+async function neteaseLyrics(track, duration, fetcher, signal) {
+  if (Date.now() < neteaseRetryAt) throw new Error('备用歌词服务繁忙，请稍后重试')
+  const headers = { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0' }
+  const query = songHints(track).queries[0]
+  if (!query) return null
+  const response = await fetcher('https://music.163.com/api/search/get/web?' + new URLSearchParams({ s: query, type: '1', offset: '0', limit: '10' }), { headers, signal })
+  if (response.status === 429) { neteaseRetryAt = Date.now() + 60000; throw new Error('备用歌词服务繁忙，请稍后重试') }
+  if (!response.ok) throw new Error('备用歌词搜索暂不可用')
+  const body = await response.json()
+  if (body.code !== 200) throw new Error('备用歌词搜索暂不可用')
+  const candidates = (body.result?.songs || []).filter(song => Number.isSafeInteger(song.id)).map(song => ({
+    id: song.id, source: '网易云', trackName: song.name, artistName: (song.artists || []).map(artist => artist.name).join(' / '),
+    albumName: song.album?.name || '', duration: Number(song.duration) / 1000,
+  })).filter(song => Math.abs(song.duration - duration) <= 4.5 && chooseLyrics([song], track, duration))
+    .sort((a, b) => Math.abs(a.duration - duration) - Math.abs(b.duration - duration)).slice(0, 2)
+  for (const song of candidates) {
+    const response = await fetcher('https://music.163.com/api/song/lyric?' + new URLSearchParams({ id: String(song.id), lv: '-1', kv: '-1', tv: '-1' }), { headers, signal })
+    if (response.status === 429) { neteaseRetryAt = Date.now() + 60000; throw new Error('备用歌词服务繁忙，请稍后重试') }
+    if (!response.ok) continue
+    const body = await response.json()
+    const selected = chooseLyrics([{ ...song, syncedLyrics: body.lrc?.lyric || '' }], track, duration)
+    if (selected?.lines.length) return selected
+  }
+  return null
+}
+
+export function createLyricsLookup(fetcher = fetch) {
+  const primary = createLrclibLookup(fetcher)
+  return async (track, duration, signal) => {
+    let found, failure
+    try { found = await primary(track, duration, signal) }
+    catch (error) { if (signal?.aborted || error.name === 'AbortError') throw error; failure = error }
+    if (found?.lines.length || found?.instrumental) return found
+    try {
+      const backup = await neteaseLyrics(track, duration, fetcher, signal)
+      if (backup?.lines.length) return backup
+    } catch (error) { if (signal?.aborted || error.name === 'AbortError') throw error; failure ||= error }
+    if (found) return found
+    if (failure) throw failure
+    return null
   }
 }

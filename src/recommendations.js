@@ -1,5 +1,20 @@
 import { songHints, fold } from './lyrics.js'
 
+export function playCount(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : 0
+  const match = String(value ?? '').replace(/,/g, '').trim().match(/^(\d+(?:\.\d+)?)\s*(万|亿)?$/)
+  const count = match ? Math.floor(Number(match[1]) * (match[2] === '亿' ? 1e8 : match[2] === '万' ? 1e4 : 1)) : 0
+  return Number.isSafeInteger(count) ? count : 0
+}
+export function popularRecommendations(tracks) {
+  return tracks.map(track => ({ ...track, plays: playCount(track.plays) }))
+    .filter(track => track.plays >= 100000).sort((a, b) => b.plays - a.plays)
+}
+export function formatPlayCount(value) {
+  const count = playCount(value)
+  return count >= 1e8 ? `${Number((count / 1e8).toFixed(1))}亿` : count >= 1e4 ? `${Number((count / 1e4).toFixed(1))}万` : String(count)
+}
+
 function identity(track, metadata = {}) {
   const hints = songHints(track)
   const clean = (hints.titles.at(-1) || track.title || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\b(?:live|remix|cover|lyrics?|official|audio|video)\b|现场版?|翻唱版?|音乐现场|完整版|高音质|无损音质/gi, '')
@@ -82,7 +97,7 @@ export function interleaveRecommendations(groups) {
 
 export async function recommendationBatch(seeds, fetchRelated, { signal, onPartial = () => {} } = {}) {
   const groups = []
-  let failed = 0
+  let failed = 0, failure
   for (const seed of seeds) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     try {
@@ -93,9 +108,10 @@ export async function recommendationBatch(seeds, fetchRelated, { signal, onParti
     } catch (error) {
       if (signal?.aborted) throw error
       failed++
+      failure = error
     }
   }
-  if (!groups.length && failed) throw new Error('推荐暂时无法加载，请稍后重试')
+  if (!groups.length && failed) throw failure || new Error('推荐暂时无法加载，请稍后重试')
   return { tracks: interleaveRecommendations(groups), failed }
 }
 

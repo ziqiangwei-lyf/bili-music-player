@@ -225,3 +225,6 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 @media(min-width:1101px){.track{grid-template-columns:42px minmax(0,1fr) auto 40px max-content}.track.in-playlist{grid-template-columns:42px minmax(0,1fr) auto 40px max-content 40px}}
 @media(min-width:761px) and (max-width:1100px){.track{grid-template-columns:38px minmax(0,1fr) 36px max-content}.track.in-playlist{grid-template-columns:38px minmax(0,1fr) 36px max-content 36px}}
 @media(max-width:760px){.track{grid-template-columns:44px minmax(0,1fr) 40px 44px}.track.in-playlist{grid-template-columns:44px minmax(0,1fr) 40px 44px 40px}.track-add{width:44px;min-width:44px}}
+
+.lyrics .lyric-line.active{background:var(--red-soft);box-shadow:inset 3px 0 var(--red)}
+.lyrics .lyric-line.active::before{display:none}

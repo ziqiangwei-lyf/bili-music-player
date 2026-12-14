@@ -5,7 +5,7 @@ import { searchMusic, relatedMusic, categoryMusic, toListen1, coverUrl, player }
 import { lyricFill, lyricIndex, seekWithoutRestart, hasWordTimings, audioTime } from './playback.js'
 import { createLyricsLookup, lyricsCacheMatchesDuration } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
-import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
+import { recommendationSeeds, librarySignature, popularRecommendations, formatPlayCount, filterRecommendations, recommendationBatch, categoryBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
 import { updateEndpoint, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
@@ -40,7 +40,8 @@ const lyricOffsets = readStorage('bili-music-lyric-offsets-v1', {})
 const lyricOffset = () => Number(lyricOffsets[current()?.bvid]) || 0
 let lyricTrackId, lyricEntry = null, lyricRequest = null, lyricAttempted = false
 let lyricMessage = '播放歌曲后自动匹配歌词', lyricScrollUntil = 0
-const lookupLyrics = createLyricsLookup((...args) => native ? fetchNative(...args) : fetch(...args))
+const lookupLyrics = createLyricsLookup((url, options) => native ? fetchNative(url, options) :
+  url.startsWith('https://music.163.com/') ? fetch('/__netease-api?url=' + encodeURIComponent(url), { ...options, headers: { Accept: 'application/json' } }) : fetch(url, options))
 let tab = 'discover'
 let selectedPlaylist = null
 let targetTrack = null
@@ -52,7 +53,7 @@ const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
 let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
 let recommendationCategory = 'personal'
-const recommendationKey = () => `${storageKey}:recommendations${recommendationCategory === 'personal' ? '' : ':' + recommendationCategory}`
+const recommendationKey = () => `${storageKey}:recommendations:popular-v1${recommendationCategory === 'personal' ? '' : ':' + recommendationCategory}`
 let recommendationStorageKey = recommendationKey()
 const recommendationCache = readStorage(recommendationStorageKey, {})
 let recommendationSeen = recentRecommendationTracks(readStorage(`${storageKey}:recommendation-seen`, []))
@@ -293,7 +294,7 @@ function prepareLyrics(track) {
   lyricRequest?.abort(); lyricRequest = null
   lyricTrackId = track.bvid
   lyricEntry = lyricCache[track.bvid] || null
-  lyricAttempted = lyricEntry?.timingVersion === 2
+  lyricAttempted = lyricEntry?.timingVersion === 3
   lyricScrollUntil = 0
   lyricMessage = '正在读取音频信息以匹配歌词…'
   renderLyrics()
@@ -340,7 +341,7 @@ function renderLyrics() {
   $('lyric-adjust').hidden = !lines.length
   $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐行时间轴'
   $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
-    `LRCLIB · ${lyricEntry.title} / ${lyricEntry.artist} · ${lines.some(hasWordTimings) ? '逐字时间轴' : lines.length ? '逐行时间轴' : '未找到同版本时间轴'}` : lyricMessage
+    `${lyricEntry.source || 'LRCLIB'} · ${lyricEntry.title} / ${lyricEntry.artist} · ${lines.some(hasWordTimings) ? '逐字时间轴' : lines.length ? '逐行时间轴' : '未找到同版本时间轴'}` : lyricMessage
   if (lyricEntry && !preserveJapanese && (lines.length || lyricEntry.plain) && !simplifiedLyricsReady()) {
     $('lyrics').replaceChildren(node('p', 'muted lyric-empty', '正在整理歌词…'))
     void prepareSimplifiedLyrics().then(() => { renderLyrics(); updateLyrics(media?.currentTime || 0, true) })
@@ -356,7 +357,7 @@ function renderLyrics() {
     ink.append(...Array.from(text, character => node('span', 'lyric-character', character)))
     item.append(ink)
     return item
-  }) : lyricEntry?.plain ? lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', displayLyricText(text, preserveJapanese))) :
+  }) : lyricEntry?.plain ? [node('p', 'muted lyric-empty', '未找到这段音源的同步时间轴，以下歌词暂不支持跟唱定位。'), ...lyricEntry.plain.split('\n').map(text => node('p', 'lyric-plain', displayLyricText(text, preserveJapanese)))] :
     [node('p', 'muted lyric-empty', lyricEntry?.instrumental ? '纯音乐，请欣赏' : lyricMessage)]))
   $('lyrics').scrollTop = 0
 }
@@ -569,7 +570,7 @@ function pauseRecommendations() {
 let recommendationFilterDisplayed, recommendationFilterSeen, recommendationFiltered = [], recommendationFilterPool, recommendationFilterLibrary, recommendationFilterMetadata, recommendationFilterChange = -1
 function recommendationTracks() {
   if (recommendationFilterDisplayed !== recommendationDisplayed || recommendationFilterSeen !== recommendationSeen || recommendationFilterPool !== recommendationPool || recommendationFilterLibrary !== library || recommendationFilterMetadata !== lyricCache || recommendationFilterChange !== changeNumber) {
-    recommendationFiltered = filterRecommendations(recommendationPool, library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed])
+    recommendationFiltered = filterRecommendations(popularRecommendations(recommendationPool), library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed])
     recommendationFilterDisplayed = recommendationDisplayed
     recommendationFilterSeen = recommendationSeen; recommendationFilterPool = recommendationPool; recommendationFilterLibrary = library; recommendationFilterMetadata = lyricCache; recommendationFilterChange = changeNumber
   }
@@ -603,7 +604,7 @@ function renderRecommendations() {
   $('recommendation-play').disabled = !tracks.length
   $('recommendation-refresh').disabled = (recommendationCategory === 'personal' && !seeds.length) || (!pending && !!recommendationRequest)
   $('recommendation-status').textContent = recommendationCategory === 'personal' && !seeds.length ? '收藏歌曲、创建歌单或开始播放，让推荐更懂你。' : recommendationNote ||
-    (tracks.length ? `${recommendationCategories[recommendationCategory].label} · 后续已缓存 ${Math.floor(pending / 12)} 批${recommendationRequest ? ' · 正在补充' : ''}` : recommendationRequest ? '正在后台寻找新的歌曲…' : '正在准备你的专属推荐…')
+    (tracks.length ? `${recommendationCategories[recommendationCategory].label} · 10万+播放 · 后续已缓存 ${Math.floor(pending / 12)} 批${recommendationRequest ? ' · 正在补充' : ''}` : recommendationRequest ? '正在后台寻找新的歌曲…' : '正在准备你的专属推荐…')
   $('recommendation-list').replaceChildren(...tracks.map((track, position) => {
     const item = node('li', 'recommendation-card')
     const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
@@ -620,8 +621,8 @@ function renderRecommendations() {
     control.replaceChildren(image, playMark)
     const title = button(displayTitle(track), () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
     const seedTitle = lyricCache[track.recommendation?.bvid]?.title || track.recommendation?.title || ''
-    const reason = node('p', 'recommendation-reason', `源自${track.recommendation?.source || '曲库'} · ${seedTitle}`)
-    reason.title = reason.textContent
+    const reason = node('p', 'recommendation-reason', `B站 ${formatPlayCount(track.plays)}播放 · ${track.recommendation?.source || '曲库'}`)
+    reason.title = `${reason.textContent} · ${seedTitle}`
     const actions = node('div', 'recommendation-card-actions')
     actions.append(node('span', '', track.artist || 'Bilibili 音乐'), button('收藏推荐歌曲', () => {
       if (!library.favorites.some(old => old.bvid === track.bvid)) library.favorites = [track, ...library.favorites].slice(0, 300)
@@ -646,7 +647,7 @@ function cacheRecommendations() {
   try { localStorage.setItem(recommendationStorageKey, JSON.stringify({ signature: recommendationSignature, updated: recommendationUpdated, tracks: recommendationTracks(), displayed: recommendationDisplayed, page: recommendationCategoryPage, seedOffset: recommendationSeedOffset })) } catch { /* Keep the in-memory cache when storage is full. */ }
 }
 function stageRecommendations(tracks) {
-  recommendationPool = filterRecommendations([...recommendationPool, ...tracks], library, lyricCache, 160,
+  recommendationPool = filterRecommendations(popularRecommendations([...recommendationPool, ...tracks]), library, lyricCache, 160,
     [...recommendationSeen.map(item => item.track), ...recommendationDisplayed])
 }
 function advanceRecommendations(remember = true) {
@@ -689,7 +690,7 @@ async function loadRecommendations() {
   try {
     const found = recommendationCategory === 'personal' ? await recommendationBatch(seeds, relatedMusic, { signal: controller.signal, onPartial: partial }) :
       await categoryBatch(recommendationCategories[recommendationCategory].query, recommendationCategoryPage, categoryMusic,
-        tracks => filterRecommendations(tracks, library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed]), {
+        tracks => filterRecommendations(popularRecommendations(tracks), library, lyricCache, 160, [...recommendationSeen.map(item => item.track), ...recommendationDisplayed]), {
           signal: controller.signal, minimum: 36,
           onPartial: tracks => partial(tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))),
         })
@@ -703,7 +704,8 @@ async function loadRecommendations() {
     if (!recommendationDisplayed.length || recommendationWaiting) advanceRecommendations()
     recommendationSignature = recommendationCategory === 'personal' ? librarySignature(library) : recommendationCategory
     recommendationUpdated = Date.now(); recommendationSeedOffset += seeds.length
-    if (recommendationWaiting) recommendationNote = '暂时没有新的不重复歌曲，当前这一批已保留，可稍后重试或切换分类。'
+    if (recommendationWaiting) recommendationNote = '暂时没有新的10万+播放单曲，当前这一批已保留，可稍后重试或切换分类。'
+    if (!recommendationDisplayed.length) recommendationNote = '暂时没有符合10万+播放条件的新单曲，试试其他分类。'
     cacheRecommendations()
   } catch (error) {
     if (recommendationRequest === controller) {

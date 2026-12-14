@@ -40,6 +40,12 @@
         },
         {
           "url": "https://gitee.com/api/v5/repos/zi-qiangwei/qiyin-releases/releases/latest"
+        },
+        {
+          "url": "https://music.163.com/api/search/get/web*"
+        },
+        {
+          "url": "https://music.163.com/api/song/lyric*"
         }
       ]
     },

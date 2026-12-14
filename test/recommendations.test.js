@@ -1,9 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch } from '../src/recommendations.js'
+import { playCount, popularRecommendations, formatPlayCount } from '../src/recommendations.js'
 const track=(n,title,extra={})=>({bvid:'BV'+String(n).padStart(10,'0'),title,artist:'音乐作者'+n,...extra})
 const favorite=track(1,'《晴天》-周杰伦'), inList=track(2,'《千本桜》-初音ミク'), recent=track(3,'《稻香》-周杰伦')
 const library={favorites:[favorite],playlists:[{name:'私人歌单',tracks:[inList]}],history:[recent]}
+test('normalizes Bilibili view counts, excludes unknown/low views and ranks popular videos first',()=>{
+ assert.equal(playCount('1,200,000'),1200000);assert.equal(playCount('12.3万'),123000);assert.equal(playCount('1.2亿'),120000000)
+ assert.equal(playCount('unknown'),0);assert.equal(playCount(-1),0)
+ const candidates=[track(1,'low',{plays:99999}),track(2,'boundary',{plays:100000}),track(3,'high',{plays:'200万'}),track(4,'unknown')]
+ assert.deepEqual(popularRecommendations(candidates).map(t=>t.bvid),[track(3,'').bvid,track(2,'').bvid])
+ assert.equal(candidates[0].title,'low');assert.equal(formatPlayCount(1250000),'125万')
+})
 test('category discovery fetches another page when compilations or seen songs exhaust candidates', async () => {
  const calls=[], partial=[]
  const empty={favorites:[],playlists:[],history:[]}
