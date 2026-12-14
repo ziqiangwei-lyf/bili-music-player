@@ -38,6 +38,7 @@
         </div>
         <section id="recommendations" class="recommendations" aria-labelledby="recommendation-title">
           <div class="recommendation-heading"><div><h2 id="recommendation-title">为你推荐</h2><p id="recommendation-status" role="status">收藏喜欢的歌曲，开启你的音乐推荐。</p></div><div class="recommendation-actions"><button id="recommendation-play" class="recommendation-play" disabled><span data-icon="play"></span>播放全部</button><button id="recommendation-refresh" class="text-button">换一批</button></div></div>
+          <div id="recommendation-categories" class="recommendation-categories" role="group" aria-label="推荐歌曲分类"></div>
           <div class="recommendation-viewport"><ul id="recommendation-list" class="recommendation-list"></ul></div>
         </section>
         <div class="discovery-heading"><h2>从喜欢的开始</h2><span>试试这些关键词</span></div>
@@ -49,6 +50,7 @@
       </section>
       <section class="collection" aria-labelledby="collection-title">
         <div class="section-heading"><div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">搜一首喜欢的歌，开始今天的音乐。</p></div><div class="playlist-actions"><button id="playlist-import" class="outline" hidden>导入歌单</button><button id="playlist-export" class="outline" hidden disabled>导出歌单</button><button id="playlist-new" class="outline" hidden>＋ 新建歌单</button></div></div>
+        <div id="playlist-tools" class="playlist-tools" hidden><span id="playlist-selected-name"></span><div><button id="playlist-like-all" class="outline" type="button">全部添加到喜欢</button><button id="playlist-copy-all" class="outline" type="button">全部添加到其他歌单</button><button id="playlist-delete" class="playlist-delete" type="button">删除歌单</button></div></div>
         <ul id="playlist-list" class="playlist-list" hidden></ul>
         <div class="list-heading" id="list-heading" hidden><span>歌曲</span><span>收藏 / 歌单</span></div>
         <ul id="tracks" class="track-list"></ul>
@@ -80,6 +82,12 @@
       <p id="playlist-note" class="muted" role="status"></p>
       <div class="dialog-actions"><button type="button" data-close="playlist-dialog">取消</button><button class="primary" type="submit">保存</button></div>
     </form>
+  </dialog>
+  <dialog id="playlist-copy-dialog" aria-labelledby="playlist-copy-title">
+    <form id="playlist-copy-form"><h2 id="playlist-copy-title">添加到其他歌单</h2><p id="playlist-copy-summary" class="muted"></p><label for="playlist-copy-choice">目标歌单</label><select id="playlist-copy-choice" required></select><p id="playlist-copy-status" class="muted" role="status"></p><div class="dialog-actions"><button type="button" data-close="playlist-copy-dialog">取消</button><button id="playlist-copy-confirm" class="primary" type="submit">添加全部歌曲</button></div></form>
+  </dialog>
+  <dialog id="playlist-delete-dialog" aria-labelledby="playlist-delete-title">
+    <h2 id="playlist-delete-title">删除歌单？</h2><p id="playlist-delete-summary" class="muted"></p><p class="muted">删除后会同步到其他设备。已添加到喜欢和其他歌单的歌曲会保留。</p><div class="dialog-actions"><button type="button" data-close="playlist-delete-dialog">取消</button><button id="playlist-delete-confirm" class="primary" type="button">确认删除</button></div>
   </dialog>
   <dialog id="queue-dialog" aria-labelledby="queue-title">
     <div class="panel-heading"><h2 id="queue-title">播放队列</h2><button data-close="queue-dialog">关闭</button></div>
@@ -138,7 +146,6 @@
     <button id="cloud-login" class="outline" type="button">前往账号登录</button>
     <button id="cloud-manual" class="primary cloud-manual" type="button"><span class="sync-spinner" aria-hidden="true"></span><span id="cloud-manual-label">立即同步</span></button>
       <div id="sync-conflict" hidden><p>云端有更新，请选择要保留的曲库。</p><div class="dialog-actions"><button type="button" id="sync-cloud">使用云端</button><button type="button" id="sync-local">保留本机</button></div></div>
-    <button id="update-open-mobile" class="outline" type="button" hidden>检查版本更新</button>
     <div class="dialog-actions"><button type="button" data-close="cloud-dialog">关闭</button></div>
   </dialog>
   <dialog id="update-dialog" aria-labelledby="update-title">

@@ -2,7 +2,7 @@ import { songHints, fold } from './lyrics.js'
 
 function identity(track, metadata = {}) {
   const hints = songHints(track)
-  const clean = (hints.titles.at(-1) || track.title || '').replace(/\([^)]*\)|（[^）]*）/g, '')
+  const clean = (hints.titles.at(-1) || track.title || '').replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\b(?:live|remix|cover|lyrics?|official|audio|video)\b|现场版?|翻唱版?|音乐现场|完整版|高音质|无损音质/gi, '')
   const tokens = clean.split(/[-—–|｜丨]+/).map(fold).filter(Boolean)
   const quoted = String(track.title || '').normalize('NFKC').match(/[《「『]([^》」』]{2,35})[》」』]/)?.[1]
   const beforeMV = String(track.title || '').normalize('NFKC').match(/[-—–]\s*([^—|《》]{2,40}?)\s*MV/i)?.[1]
@@ -42,7 +42,7 @@ export function librarySignature(library) {
   // Only the bounded seed profile controls network refresh; all tracks still participate in exclusion.
   return recommendationSeeds(library).map(seed => `${seed.track.bvid}:${seed.reason}:${seed.weight.toFixed(2)}`).join('|')
 }
-export function filterRecommendations(candidates, library, metadata = {}, limit = 60) {
+export function filterRecommendations(candidates, library, metadata = {}, limit = 160, excluded = []) {
   const videos = new Set(), keys = new Set(), songs = new Set(), tokens = new Set()
   const add = track => {
     videos.add(track.bvid)
@@ -51,7 +51,7 @@ export function filterRecommendations(candidates, library, metadata = {}, limit 
     if (item.song) songs.add(item.song)
     item.tokens.forEach(token => tokens.add(token))
   }
-  for (const track of [...library.favorites, ...library.playlists.flatMap(list => list.tracks), ...library.history]) add(track)
+  for (const track of [...library.favorites, ...library.playlists.flatMap(list => list.tracks), ...library.history, ...excluded]) add(track)
   const result = [], owners = new Map()
   for (const track of candidates) {
     if (!/^BV[\da-zA-Z]{10}$/.test(track?.bvid || '') || !track.title || videos.has(track.bvid)) continue
@@ -97,4 +97,21 @@ export async function recommendationBatch(seeds, fetchRelated, { signal, onParti
   }
   if (!groups.length && failed) throw new Error('推荐暂时无法加载，请稍后重试')
   return { tracks: interleaveRecommendations(groups), failed }
+}
+
+export const recommendationCategories = {
+  personal: { label: '为你推荐', query: '' },
+  chinese: { label: '华语', query: '华语 流行歌曲 单曲' },
+  japanese: { label: '日语', query: '日语 JPOP 歌曲 单曲' },
+  english: { label: '欧美', query: '英文 欧美 歌曲 单曲' },
+  korean: { label: '韩语', query: '韩语 KPOP 歌曲 单曲' },
+  douyin: { label: '抖音热歌', query: '抖音 热歌 单曲' },
+}
+export function recentRecommendationTracks(records, now = Date.now()) {
+  const unique = new Map()
+  for (const item of records) {
+    if (!item?.track?.bvid || !Number.isFinite(item.at) || now - item.at >= 14 * 86400000) continue
+    unique.delete(item.track.bvid); unique.set(item.track.bvid, item)
+  }
+  return [...unique.values()].slice(-600)
 }

@@ -30,6 +30,15 @@ export async function relatedMusic(bvid, { signal } = {}) {
       duration: seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '' }
   })
 }
+// Independent category discovery requests never replace foreground search's activeSignal.
+export async function categoryMusic(keyword, page = 1, { signal } = {}) {
+  const { data } = await requestBilibili('https://api.bilibili.com/x/web-interface/search/type?' + new URLSearchParams({ search_type: 'video', keyword, page: String(page), page_size: '42' }), signal)
+  return (data.data.result || []).filter(item => item.bvid && item.title).map(item => {
+    const track = window.listen1Bilibili.bi_convert_song2(item)
+    return { ...track, bvid: item.bvid, cover: coverUrl(track.img_url), img_url: coverUrl(track.img_url), category: item.typename || '',
+      seconds: String(item.duration || '').split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0), duration: item.duration || '' }
+  })
+}
 window.listen1Bootstrap = async (track, success, failure) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 15000)
