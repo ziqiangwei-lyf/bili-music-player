@@ -58,7 +58,7 @@ export function filterRecommendations(candidates, library, metadata = {}, limit 
     const item = identity(track, metadata)
     if (keys.has(item.key) || (item.song && (songs.has(item.song) || tokens.has(item.song))) || item.tokens.some(token => songs.has(token))) continue
     if (track.category && !/音乐|MV|翻唱|演奏|VOCALOID|UTAU|原创|电音|人力/i.test(track.category)) continue
-    if (/教程|教学|解说|测评|reaction|采访|盘点/i.test(track.title)) continue
+    if (/教程|教学|解说|测评|reaction|采访|盘点|合集|串烧|歌单|热歌推荐|歌曲推荐|片段|高潮版/i.test(track.title)) continue
     const seconds = Number(track.seconds)
     if (seconds && (seconds < 45 || seconds > 900)) continue
     // Keep one uploader from occupying the entire first page.
@@ -106,6 +106,20 @@ export const recommendationCategories = {
   english: { label: '欧美', query: '英文 欧美 歌曲 单曲' },
   korean: { label: '韩语', query: '韩语 KPOP 歌曲 单曲' },
   douyin: { label: '抖音热歌', query: '抖音 热歌 单曲' },
+}
+export async function categoryBatch(query, page, fetchCategory, select, { signal, onPartial = () => {} } = {}) {
+  const tracks = []
+  let nextPage = page
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const found = await fetchCategory(query, nextPage + 1, { signal })
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    nextPage++
+    tracks.push(...found)
+    onPartial(tracks.slice())
+    if (select(tracks).length >= 12 || !found.length) break
+  }
+  return { tracks, nextPage, failed: 0 }
 }
 export function recentRecommendationTracks(records, now = Date.now()) {
   const unique = new Map()

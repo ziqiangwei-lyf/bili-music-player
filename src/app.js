@@ -1,10 +1,11 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { songTitle } from './track-title.js'
 import { videoPage } from './bilibili.js'
 import { searchMusic, relatedMusic, categoryMusic, toListen1, coverUrl, player } from './listen1.js'
 import { lyricFill, lyricIndex, seekWithoutRestart } from './playback.js'
 import { createLyricsLookup, lyricsCacheMatchesDuration } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
-import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
+import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch, recommendationCategories, recentRecommendationTracks } from './recommendations.js'
 import { parsePlaylistFile, matchBilibiliSong, exportPlaylistCsv, exportPlaylistJson } from './playlist-transfer.js'
 import { loadNeteasePlaylist } from './netease.js'
 import { updateEndpoint, updatePlatform, availableUpdate, updateErrorMessage } from './updates.js'
@@ -64,6 +65,7 @@ let recommendationAttempts = {}
 const savedVolume = Number(localStorage.getItem('bili-music-volume') ?? 1)
 let chosenVolume = Number.isFinite(savedVolume) ? Math.max(0, Math.min(1, savedVolume)) : 1
 const current = () => queue[index]
+const displayTitle = track => songTitle(track, lyricCache[track?.bvid])
 const icons = {
   compass: '<circle cx="12" cy="12" r="9"/><path d="m12 5 1.6 5.4L19 12l-5.4 1.6L12 19l-1.6-5.4L5 12l5.4-1.6z"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   playlist: '<rect x="3" y="4" width="18" height="16" rx="4"/><path d="M7 9h8M7 13h6m5-5v7"/><circle cx="16" cy="16" r="2"/>',
@@ -177,9 +179,10 @@ function renderCollection() {
       startTrack(position)
     })
     name.className = 'track-title'
+    name.title = track.title
     if (track.bvid === current()?.bvid) item.classList.add('is-current')
     name.setAttribute('aria-label', `播放 ${track.title}`)
-    name.replaceChildren(node('strong', '', track.title), node('small', '', track.artist))
+    name.replaceChildren(node('strong', '', displayTitle(track)), node('small', '', track.artist))
     const liked = library.favorites.some(item => item.bvid === track.bvid)
     const favorite = button(liked ? '取消收藏' : '收藏', () => toggleFavorite(track), 'heart')
     favorite.setAttribute('aria-pressed', String(liked))
@@ -251,7 +254,7 @@ function toggleFavorite(track) {
 function renderTransport() {
   const active = current()
   const ready = !!media?.ready
-  $('current-title').textContent = active?.title ?? '还没有播放音乐'
+  $('current-title').textContent = active ? displayTitle(active) : '还没有播放音乐'
   $('current-artist').textContent = active?.artist ?? '从一首喜欢的歌开始'
   renderCurrentFavorite()
   $('previous').disabled = !active
@@ -306,6 +309,7 @@ async function loadLyrics(force = false) {
     if (found) {
       lyricCache = Object.fromEntries([[track.bvid, found], ...Object.entries(lyricCache).filter(([id]) => id !== track.bvid)].slice(0, 50))
       try { localStorage.setItem('bili-music-auto-lyrics-v1', JSON.stringify(lyricCache)) } catch { /* Lyrics still work when storage is full. */ }
+      renderNowTrack(track)
     }
   } catch (error) {
     if (controller !== lyricRequest || current()?.bvid !== track.bvid) return
@@ -381,7 +385,7 @@ for (const [id, step] of [['lyric-earlier', .5], ['lyric-later', -.5]]) $(id).on
 let coverBvid
 function renderNowTrack(track) {
   if (!track) return
-  $('now-track-title').textContent = track.title
+  $('now-track-title').textContent = displayTitle(track)
   $('now-track-artist').textContent = track.artist
   if (coverBvid === track.bvid) return
   coverBvid = track.bvid
@@ -543,7 +547,7 @@ for (const [key, category] of Object.entries(recommendationCategories)) {
     recommendationCategoryPage = cached.page || 0; recommendationSeedOffset = cached.seedOffset || 0
     recommendationPage = 0; recommendationNote = ''
     for (const item of $('recommendation-categories').children) item.setAttribute('aria-pressed', String(item === control))
-    renderRecommendations(); scheduleRecommendations()
+    renderRecommendations(); scheduleRecommendations(0)
   })
   control.setAttribute('aria-pressed', String(key === recommendationCategory))
   $('recommendation-categories').append(control)
@@ -571,7 +575,7 @@ function renderRecommendations() {
     const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
     control.setAttribute('aria-label', `播放推荐 ${track.title}`)
     control.replaceChildren(image, playMark)
-    const title = button(track.title, () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
+    const title = button(displayTitle(track), () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
     const seedTitle = lyricCache[track.recommendation?.bvid]?.title || track.recommendation?.title || ''
     const reason = node('p', 'recommendation-reason', `源自${track.recommendation?.source || '曲库'} · ${seedTitle}`)
     reason.title = reason.textContent
@@ -595,7 +599,7 @@ function playRecommendations(tracks, position = 0) {
   player.setNewPlaylist(queue.map(toListen1))
   startTrack(position)
 }
-function scheduleRecommendations() {
+function scheduleRecommendations(delay = 1500) {
   clearTimeout(recommendationTimer)
   if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
   const signature = recommendationCategory === 'personal' ? librarySignature(library) : recommendationCategory
@@ -604,7 +608,7 @@ function scheduleRecommendations() {
     recommendationTimer = setTimeout(scheduleRecommendations, 30100 - (Date.now() - recommendationLastAttempt))
     return
   }
-  recommendationTimer = setTimeout(() => void loadRecommendations(), 1500)
+  recommendationTimer = setTimeout(() => void loadRecommendations(), typeof delay === 'number' ? delay : 1500)
 }
 async function loadRecommendations() {
   if (!recommendationsVisible() || $('keyword').value.trim() || (current() && !media?.ready)) return
@@ -624,8 +628,18 @@ async function loadRecommendations() {
       if (recommendationRequest !== controller || controller.signal.aborted || hadRecommendations) return
       recommendationPool = tracks
       renderRecommendations()
-    } }) : { tracks: (await categoryMusic(recommendationCategories[recommendationCategory].query, recommendationCategoryPage + 1, { signal: controller.signal })).map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } })), failed: 0 }
-    if (recommendationCategory !== 'personal') recommendationCategoryPage++
+    } }) : await categoryBatch(recommendationCategories[recommendationCategory].query, recommendationCategoryPage, categoryMusic,
+      tracks => filterRecommendations(tracks, library, lyricCache, 160, recommendationSeen.map(item => item.track)), {
+        signal: controller.signal, onPartial: tracks => {
+          if (recommendationRequest !== controller || controller.signal.aborted) return
+          recommendationPool = tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))
+          renderRecommendations()
+        },
+      })
+    if (recommendationCategory !== 'personal') {
+      recommendationCategoryPage = found.nextPage
+      found.tracks = found.tracks.map(track => ({ ...track, recommendation: { source: recommendationCategories[recommendationCategory].label, title: '分类发现' } }))
+    }
     if (recommendationRequest !== controller || controller.signal.aborted) return
     recommendationPool = found.tracks.slice(0, 160); recommendationSignature = signature; recommendationUpdated = Date.now()
     recommendationSeedOffset += seeds.length
@@ -967,7 +981,7 @@ $('now-jump').onclick = () => {
 $('queue-open').onclick = () => {
   $('queue-list').replaceChildren(...queue.map((track, position) => {
     const entry = node('li')
-    const play = button(track.title, () => { $('queue-dialog').close(); startTrack(position) })
+    const play = button(displayTitle(track), () => { $('queue-dialog').close(); startTrack(position) })
     if (position === index) play.setAttribute('aria-current', 'true')
     entry.append(play)
     return entry
