@@ -85,3 +85,28 @@ test('recommendation exposure history is bounded and expires without erasing rec
  assert.equal(recentRecommendationTracks(Array.from({length:700},(_,i)=>({track:track(100+i,'new'),at:now})),now).length,600)
  assert.equal(Object.keys(recommendationCategories).length,6)
 })
+
+test('category query rotation continues past an empty query and resumes the right page', async () => {
+ const { categoryBatch } = await import('../src/recommendations.js')
+ const calls = []
+ const result = await categoryBatch(['华语 MV', '华语 经典', '华语 歌曲'], 0, async (query,page) => {
+  calls.push([query,page])
+  return query.includes('MV') ? [] : [track(calls.length + 500, '《独立歌曲' + calls.length + '》')]
+ }, tracks => tracks, { minimum: 36 })
+ assert.deepEqual(calls, [['华语 MV',1],['华语 经典',1],['华语 歌曲',1]])
+ assert.equal(result.nextPage,3)
+ calls.length = 0
+ await categoryBatch(['华语 MV','华语 经典','华语 歌曲'],result.nextPage,async(q,p)=>{calls.push([q,p]);return []},x=>x)
+ assert.equal(calls[0][1],2)
+})
+test('category filtering rejects stories and short multi-song lists while retaining complete singles', () => {
+ const candidates = [
+  track(600,'你可能不认识TeddyLoid，但你一定听过他的歌'),
+  track(601,'2022年即将爆火的八首古风歌曲'),
+  track(602,'周杰伦仅用10分钟为张韶涵创作《亲爱的，那不是爱情》'),
+  track(603,'十大网红成名曲你都知道吗'),
+  track(604,'《青鸟》完整现场',{category:'音乐现场'}),
+  track(605,'《歌曲》解读',{category:'乐评盘点'}),
+ ]
+ assert.deepEqual(filterRecommendations(candidates,{favorites:[],playlists:[],history:[]}).map(x=>x.bvid),[track(604,'').bvid])
+})

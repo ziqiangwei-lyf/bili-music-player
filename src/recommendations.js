@@ -72,8 +72,9 @@ export function filterRecommendations(candidates, library, metadata = {}, limit 
     if (!/^BV[\da-zA-Z]{10}$/.test(track?.bvid || '') || !track.title || videos.has(track.bvid)) continue
     const item = identity(track, metadata)
     if (keys.has(item.key) || (item.song && (songs.has(item.song) || tokens.has(item.song))) || item.tokens.some(token => songs.has(token))) continue
+    if (/乐评|盘点|电台/.test(track.category || '')) continue
     if (track.category && !/音乐|MV|翻唱|演奏|VOCALOID|UTAU|原创|电音|人力/i.test(track.category)) continue
-    if (/教程|教学|解说|测评|reaction|采访|盘点|合集|串烧|歌单|热歌推荐|歌曲推荐|片段|高潮版/i.test(track.title)) continue
+    if (/教程|教学|解说|测评|reaction|采访|盘点|合集|串烧|歌单|热歌推荐|歌曲推荐|片段|高潮版|假唱|什么梗|科普|创作故事|你可能不认识|一定听过他的歌|仅用.{0,8}分钟|成名曲|你都知道|你最喜欢哪|(?:[二三四五六七八九十百两]+)大|(?:[2-9]\d*|1\d+|[二三四五六七八九十百两]+)首/i.test(track.title)) continue
     const seconds = Number(track.seconds)
     if (seconds && (seconds < 45 || seconds > 900)) continue
     // Keep one uploader from occupying the entire first page.
@@ -117,23 +118,24 @@ export async function recommendationBatch(seeds, fetchRelated, { signal, onParti
 
 export const recommendationCategories = {
   personal: { label: '为你推荐', query: '' },
-  chinese: { label: '华语', query: '华语 流行歌曲 单曲' },
-  japanese: { label: '日语', query: '日语 JPOP 歌曲 单曲' },
-  english: { label: '欧美', query: '英文 欧美 歌曲 单曲' },
-  korean: { label: '韩语', query: '韩语 KPOP 歌曲 单曲' },
-  douyin: { label: '抖音热歌', query: '抖音 热歌 单曲' },
+  chinese: { label: '华语', query: ['华语 MV', '华语 经典', '华语 歌曲'] },
+  japanese: { label: '日语', query: ['日语 歌曲', '日语 MV', 'JPOP'] },
+  english: { label: '欧美', query: ['英文 歌曲', '欧美 MV', '英文 经典'] },
+  korean: { label: '韩语', query: ['韩语 歌曲', 'KPOP MV', '韩语 经典'] },
+  douyin: { label: '抖音热歌', query: ['抖音 热歌', '抖音 神曲', '抖音 歌曲'] },
 }
 export async function categoryBatch(query, page, fetchCategory, select, { signal, onPartial = () => {}, minimum = 12 } = {}) {
   const tracks = []
+  const queries = Array.isArray(query) ? query : [query]
   let nextPage = page
   for (let attempt = 0; attempt < 3; attempt++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-    const found = await fetchCategory(query, nextPage + 1, { signal })
+    const found = await fetchCategory(queries[nextPage % queries.length], Math.floor(nextPage / queries.length) + 1, { signal })
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     nextPage++
     tracks.push(...found)
     onPartial(tracks.slice())
-    if (select(tracks).length >= minimum || !found.length) break
+    if (select(tracks).length >= minimum || (!found.length && queries.length === 1)) break
   }
   return { tracks, nextPage, failed: 0 }
 }

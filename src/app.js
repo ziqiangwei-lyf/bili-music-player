@@ -56,7 +56,7 @@ const modes = ['loop', 'shuffle', 'single']
 const modeLabel = { order: '顺序', shuffle: '随机', loop: '列表循环', single: '单曲循环' }
 let mode = modes.includes(localStorage.getItem('bili-music-mode')) ? localStorage.getItem('bili-music-mode') : 'loop'
 let recommendationCategory = 'personal'
-const recommendationKey = () => `${storageKey}:recommendations:popular-v1${recommendationCategory === 'personal' ? '' : ':' + recommendationCategory}`
+const recommendationKey = () => `${storageKey}:recommendations:popular-v1${recommendationCategory === 'personal' ? '' : ':category-v2:' + recommendationCategory}`
 let recommendationStorageKey = recommendationKey()
 const recommendationCache = readStorage(recommendationStorageKey, {})
 let recommendationSeen = recentRecommendationTracks(readStorage(`${storageKey}:recommendation-seen`, []))
