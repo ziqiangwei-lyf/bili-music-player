@@ -501,12 +501,15 @@ mobileLayout.addEventListener('change', () => {
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
 })
-let playbackTimer
+let playbackTimer, playbackLoading = false
 function watchPlayback() {
+  playbackLoading = true
   clearTimeout(playbackTimer)
   const bvid = current()?.bvid
   playbackTimer = setTimeout(() => {
     if (current()?.bvid === bvid && !media?.ready) {
+      playbackLoading = false
+      scheduleRecommendations()
       $('player-status').textContent = '音频加载超时，点击底部播放按钮重试。'
       renderTransport()
     }
@@ -545,14 +548,17 @@ window.addEventListener('listen1-player', event => {
     renderTransport()
   }
   if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
-    $('player-status').textContent = '此曲暂时无法播放，请重试或打开原视频。'
+    playbackLoading = false
+    clearTimeout(playbackTimer)
+    scheduleRecommendations()
+    $('player-status').textContent = '所选歌曲暂时无法播放，点击播放重试或查看原视频。'
   }
   if (type !== 'BG_PLAYER:PLAY_STATE' && type !== 'BG_PLAYER:FRAME_UPDATE') return
   if (!current() || toListen1(current()).id !== player.currentAudio?.id) return
   const howl = player.currentHowl
   media = { ready: howl?.state() === 'loaded', paused: !player.playing, ended: false,
     currentTime: audioTime(player), duration: howl?.duration() || 0 }
-  if (media.ready) clearTimeout(playbackTimer)
+  if (media.ready) { playbackLoading = false; clearTimeout(playbackTimer) }
   if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing' && current()) {
     $('player-status').textContent = ''
     const track = current()
@@ -684,7 +690,7 @@ function advanceRecommendations(remember = true) {
 }
 function scheduleRecommendations(delay = 1500) {
   clearTimeout(recommendationTimer)
-  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
+  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || playbackLoading) return
   if (recommendationCategory === 'personal' && !recommendationSeeds(library).length) return
   if (recommendationDisplayed.length && recommendationTracks().length >= 36) return
   if (recommendationPrefetchPaused && delay !== 0) return
@@ -692,7 +698,7 @@ function scheduleRecommendations(delay = 1500) {
   recommendationTimer = setTimeout(() => void loadRecommendations(), wait)
 }
 async function loadRecommendations() {
-  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || (current() && !media?.ready)) return
+  if (!recommendationsVisible() || $('keyword').value.trim() || recommendationRequest || playbackLoading) return
   let seeds = recommendationSeeds(library, recommendationSeedOffset)
   if (recommendationCategory === 'personal' && recommendationSeen.length) {
     const extras = recommendationSeen.slice(-12).reverse().filter(item => !seeds.some(seed => seed.track.bvid === item.track.bvid)).slice(0, 2).map(item => ({ track: item.track, reason: '相似音乐' }))
@@ -732,6 +738,7 @@ async function loadRecommendations() {
   } catch (error) {
     if (recommendationRequest === controller) {
       recommendationPrefetchPaused = true
+      if (!recommendationDisplayed.length && recommendationTracks().length) advanceRecommendations()
       recommendationNote = controller.signal.aborted ? '推荐缓存超时，已有歌曲仍可播放，可点击换一批重试。' : error.message
     }
   } finally {

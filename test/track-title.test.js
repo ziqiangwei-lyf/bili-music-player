@@ -18,5 +18,10 @@ test('display names extract songs without changing Bilibili metadata', () => {
   }
   assert.equal(songTitle({ title: '周杰伦 - 晴天', artist: '周杰伦' }), '晴天')
   assert.equal(songTitle({ title: '晴天 - 周杰伦', artist: '周杰伦' }), '晴天')
-  assert.equal(songTitle({ title: '模糊标题' }, { title: '歌词匹配到的歌名' }), '歌词匹配到的歌名')
+  assert.equal(songTitle({ title: '模糊标题' }, { title: '歌词匹配到的歌名' }), '模糊标题')
+})
+
+test('lyric matches cannot rename a selected song to another title', () => {
+  assert.equal(songTitle({ title: '《爱情讯息》现场版' }, { title: '爱情转移' }), '爱情讯息')
+  assert.equal(songTitle({ title: '爱情讯息 - 歌手' }, { title: '晴天' }), '爱情讯息 - 歌手')
 })

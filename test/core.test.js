@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { lyricFill, lyricIndex, nextTrack, parseLyrics, seekWithoutRestart, hasWordTimings, audioTime } from '../src/playback.js'
+import { supportedAudioUrl, lyricFill, lyricIndex, nextTrack, parseLyrics, seekWithoutRestart, hasWordTimings, audioTime } from '../src/playback.js'
 
 test('advances on end, stops at queue end, loops or shuffles without repeating the current track', () => {
   const queue = ['a', 'b', 'c']
@@ -60,4 +60,10 @@ test('lyrics use the audio element clock, including jumps and pauses, without gu
   assert.equal(audioTime(player), 99.25)
   assert.equal(audioTime({ currentHowl: { seek: () => 42.8 } }), 42.8)
   assert.equal(audioTime({}), 0)
+})
+
+test('selects a supported backup CDN for the exact same Bilibili audio', () => {
+  assert.equal(supportedAudioUrl({ baseUrl: 'https://edge.mountaintoys.cn/a.m4s', backupUrl: ['https://upos-sz.bilivideo.com/a.m4s?token=123'] }), 'https://upos-sz.bilivideo.com/a.m4s?token=123')
+  assert.equal(supportedAudioUrl({ base_url: 'http://upos-sz.bilivideo.com/a' }), 'https://upos-sz.bilivideo.com/a')
+  assert.equal(supportedAudioUrl({ baseUrl: 'https://bilivideo.com.evil.test/a', backupUrl: ['https://user:password@upos-sz.bilivideo.com/a'] }), null)
 })

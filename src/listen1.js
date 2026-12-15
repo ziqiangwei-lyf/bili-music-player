@@ -1,3 +1,4 @@
+import { supportedAudioUrl } from './playback.js'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { installContinuousPlayback } from './continuous-playback.js'
 import { playCount } from './recommendations.js'
@@ -59,10 +60,12 @@ window.listen1Bootstrap = async (track, success, failure) => {
   try {
     const [bvid, pageCid] = track.id.slice('bitrack_v_'.length).split('-')
     const view = await requestBilibili('https://api.bilibili.com/x/web-interface/view?' + new URLSearchParams({ bvid }), controller.signal)
-    const cid = pageCid || view.data.data.pages?.[0]?.cid
+    if (view.data.data.bvid && view.data.data.bvid !== bvid) throw new Error('音频来源与所选歌曲不一致，请重新搜索')
+    const pages = view.data.data.pages || []
+    const cid = pageCid ? pages.find(page => String(page.cid) === pageCid)?.cid : pages[0]?.cid
     if (!cid) throw new Error('无法读取视频音频信息')
     const result = await requestBilibili('https://api.bilibili.com/x/player/playurl?' + new URLSearchParams({ fnval: '16', bvid, cid: String(cid) }), controller.signal)
-    const sound = result.data.data.dash?.audio?.[0]?.baseUrl
+    const sound = supportedAudioUrl(result.data.data.dash?.audio?.[0])
     if (!sound) throw new Error('该视频没有可用音频')
     if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return
     const url = native ? await invoke('listen1_stream', { url: sound, token: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) : '/__listen1-media?url=' + encodeURIComponent(sound.replace(/^http:/, 'https:'))
@@ -70,7 +73,9 @@ window.listen1Bootstrap = async (track, success, failure) => {
   } catch (error) {
     if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return
     window.dispatchEvent(new CustomEvent('listen1-error', { detail: controller.signal.aborted ? '音频请求超时，请重试' : String(error.message || error) }))
-    failure()
+    // Listen1's failure callback silently skips to another queue entry.
+    // Keep the selected song and surface the failure so retry remains explicit.
+    window.dispatchEvent(new CustomEvent('listen1-player', { detail: { type: 'BG_PLAYER:PLAY_FAILED', data: String(error.message || error) } }))
   } finally { clearTimeout(timer) }
 }
 export function searchMusic(keyword, page = 1, { signal } = {}) {
