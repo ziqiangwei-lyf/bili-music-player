@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { installContinuousPlayback } from './continuous-playback.js'
 import { playCount } from './recommendations.js'
 const native = isTauri()
 // Match the extension request instead of sending the app's tauri:// Origin.
@@ -110,3 +111,5 @@ export function coverUrl(value) {
 }
 export const player = window.threadPlayer
 player.setMode('front')
+
+installContinuousPlayback(player)

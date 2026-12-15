@@ -76,6 +76,8 @@ export function lyricFill(line, seconds, nextAt, duration) {
     }
     return 100
   }
-  // A line timestamp cannot tell us when individual syllables are sung.
-  return 100
+  // For ordinary LRC, show an explicitly estimated sweep bounded by the line.
+  const estimate = line.at + Math.max(1, [...line.text].length * .32)
+  const until = [line.end, nextAt, duration].find(value => Number.isFinite(value) && value > line.at)
+  return 100 * progress(line.at, Math.min(until ?? estimate, Math.max(estimate, line.at + 6)))
 }

@@ -35,7 +35,10 @@ function readStorage(key, fallback) {
 }
 let { library, revision, dirty } = readStorage(storageKey, { library: blankLibrary(), revision: 0, dirty: false })
 function persist() { localStorage.setItem(storageKey, JSON.stringify({ library, revision, dirty })) }
-let lyricCache = readStorage('bili-music-auto-lyrics-v1', {})
+let lyricCache = Object.fromEntries(Object.entries(readStorage('bili-music-auto-lyrics-v1', {})).filter(([, entry]) =>
+  typeof entry?.title === 'string' && (!entry.plain || typeof entry.plain === 'string') &&
+  Array.isArray(entry.lines) && entry.lines.every(line => typeof line?.text === 'string' && Number.isFinite(line.at) &&
+    (!line.words || (Array.isArray(line.words) && line.words.every(word => typeof word?.text === 'string'))))))
 const lyricOffsets = readStorage('bili-music-lyric-offsets-v1', {})
 const lyricOffset = () => Number(lyricOffsets[current()?.bvid]) || 0
 let lyricTrackId, lyricEntry = null, lyricRequest = null, lyricAttempted = false
@@ -294,10 +297,22 @@ function prepareLyrics(track) {
   lyricRequest?.abort(); lyricRequest = null
   lyricTrackId = track.bvid
   lyricEntry = lyricCache[track.bvid] || null
-  lyricAttempted = lyricEntry?.timingVersion === 3
+  lyricAttempted = lyricEntry?.timingVersion === 4
   lyricScrollUntil = 0
   lyricMessage = '正在读取音频信息以匹配歌词…'
-  renderLyrics()
+  // A load event also fires before the audio engine starts retrieving its URL.
+  // Defer even cached lyric rendering until after the playback call returns.
+  setTimeout(() => { if (lyricTrackId === track.bvid) renderLyrics() }, 0)
+}
+function lyricViewFailed(error) {
+  console.warn('Unable to display lyrics', error)
+  lyricEntry = null
+  lyricAttempted = true
+  lyricMessage = '歌词暂时无法显示，可点击重试'
+  $('lyrics').textContent = lyricMessage
+  $('lyric-status').textContent = ''
+  $('lyric-adjust').hidden = true
+  $('lyric-retry').hidden = false
 }
 async function loadLyrics(force = false) {
   const track = current(), duration = media?.duration || Number(current()?.seconds) || 0
@@ -333,15 +348,18 @@ async function loadLyrics(force = false) {
   }
 }
 function renderLyrics() {
+  try { drawLyrics() } catch (error) { lyricViewFailed(error) }
+}
+function drawLyrics() {
   const lines = lyricEntry?.lines || []
   const preserveJapanese = hasJapaneseLyrics(lyricEntry)
   activeLyric = -1
   $('lyric-retry').hidden = !!lyricRequest || !current()
   $('lyric-retry').textContent = lyricEntry ? '重新匹配' : '重试'
   $('lyric-adjust').hidden = !lines.length
-  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐行时间轴'
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐字进度（估算）'
   $('lyric-status').textContent = lyricEntry ? lyricEntry.instrumental ? '伴奏 / 纯音乐，无演唱歌词' :
-    `${lyricEntry.source || 'LRCLIB'} · ${lyricEntry.title} / ${lyricEntry.artist} · ${lines.some(hasWordTimings) ? '逐字时间轴' : lines.length ? '逐行时间轴' : '未找到同版本时间轴'}` : lyricMessage
+    `${lyricEntry.source || 'LRCLIB'} · ${lyricEntry.title} / ${lyricEntry.artist} · ${lines.some(hasWordTimings) ? '逐字时间轴' : lines.length ? '逐字进度（估算）' : '未找到同版本时间轴'}` : lyricMessage
   if (lyricEntry && !preserveJapanese && (lines.length || lyricEntry.plain) && !simplifiedLyricsReady()) {
     $('lyrics').replaceChildren(node('p', 'muted lyric-empty', '正在整理歌词…'))
     void prepareSimplifiedLyrics().then(() => { renderLyrics(); updateLyrics(media?.currentTime || 0, true) })
@@ -362,6 +380,10 @@ function renderLyrics() {
   $('lyrics').scrollTop = 0
 }
 function updateLyrics(seconds, force = false) {
+  if (!lyricEntry?.lines?.length) return
+  try { positionLyrics(seconds, force) } catch (error) { lyricViewFailed(error) }
+}
+function positionLyrics(seconds, force) {
   const lines = lyricEntry?.lines || []
   const lyricSeconds = seconds + lyricOffset()
   const next = lyricIndex(lines, lyricSeconds)
@@ -392,7 +414,7 @@ for (const [id, step] of [['lyric-earlier', .5], ['lyric-later', -.5]]) $(id).on
   if (!bvid) return
   lyricOffsets[bvid] = Math.max(-15, Math.min(15, Math.round((lyricOffset() + step) * 2) / 2))
   localStorage.setItem('bili-music-lyric-offsets-v1', JSON.stringify(lyricOffsets))
-  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐行时间轴'
+  $('lyric-offset').textContent = lyricOffset() ? `${Math.abs(lyricOffset()).toFixed(1)} 秒${lyricOffset() > 0 ? '提前' : '延后'}` : lyricEntry?.lines?.some(hasWordTimings) ? '逐字时间轴' : '逐字进度（估算）'
   updateLyrics(media?.currentTime || 0, true)
 }
 let coverBvid
@@ -502,8 +524,6 @@ function startTrack(nextIndex) {
   $('source-link').hidden = false
   $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
-  prepareLyrics(track)
-  loadLyrics()
   applyPlaybackMode()
   watchPlayback()
   player.play(nextIndex)
@@ -541,8 +561,7 @@ window.addEventListener('listen1-player', event => {
   }
   renderTransport()
   if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing') scheduleRecommendations()
-  loadLyrics()
-  updateLyrics(media.currentTime)
+  if (media.paused && media.ready) updateLyrics(media.currentTime)
 })
 
 let lyricFrame = null
@@ -551,6 +570,9 @@ function animateLyrics() {
   const tick = () => {
     lyricFrame = null
     if (document.hidden || !current() || !media?.ready || !player.playing) return
+    if (!lyricRequest && (!lyricAttempted || !lyricsCacheMatchesDuration(lyricEntry, media.duration))) {
+      void loadLyrics().catch(lyricViewFailed)
+    }
     updateLyrics(audioTime(player))
     lyricFrame = requestAnimationFrame(tick)
   }

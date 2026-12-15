@@ -37,14 +37,14 @@ test('seeks a playing HTML5 stream without restarting Howler, with fallback when
   assert.equal(fallback, 2)
 })
 
-test('fills lyrics from real word times and keeps line-only lyrics at line granularity', () => {
+test('fills lyrics from real word times and estimates a progressive sweep for line-only lyrics', () => {
   const timed = { at: 10, text: '你好世界', end: 14, words: [
     { text: '你好', at: 10, end: 12 }, { text: '世界', at: 12, end: 14 },
   ] }
   assert.equal(lyricFill(timed, 11, 15, 20), 25)
   assert.equal(lyricFill(timed, 13, 15, 20), 75)
   assert.equal(lyricFill(timed, 14, 15, 20), 100)
-  assert.equal(lyricFill({ at: 10, text: '你好世界' }, 12, 14, 20), 100)
+  assert.equal(lyricFill({ at: 10, text: '你好世界' }, 12, 14, 20), 50)
   assert.equal(lyricFill({ at: 10, text: '你好世界' }, 8, 14, 20), 0)
   assert.equal(hasWordTimings(timed), true)
   assert.equal(hasWordTimings({ at: 10, text: '你好', words: [{ text: '你好', at: 10 }] }), false)

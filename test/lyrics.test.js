@@ -50,6 +50,7 @@ test('reads LRCLIB word timings without treating plain LRC as word synced', () =
 test('lookup sends cleaned metadata and propagates cancellation and service errors', async () => {
   let called = 0
   const lookup=createLyricsLookup(async (url, options) => {
+    if (url.startsWith('https://music.163.com/')) return { ok:false,status:503 };
     called++; assert.equal(new URL(url).hostname,'lrclib.net'); assert.ok(options.headers['Lrclib-Client'])
     return {ok:true,json:async()=>[record]}
   })
@@ -70,7 +71,16 @@ test('falls back to a second lyric source when the first source has no synced ti
   })
   const found=await lookup(track,270)
   assert.equal(found.source,'网易云');assert.equal(found.lines.length,2)
-  assert.ok(calls.some(url=>url.includes('/song/lyric?')))
+  assert.ok(calls.some(url=>url.includes('/song/lyric/v1?')))
+})
+
+test('upgrades line LRC to matching YRC with real word starts and pauses', async () => {
+  const lookup = createLyricsLookup(async url => ({ ok: true, json: async () =>
+    url.includes('lrclib') ? [record] : url.includes('/search/') ?
+      { code: 200, result: { songs: [{ id: 123, name: '晴天', duration: 270000 }] } } :
+      { yrc: { lyric: '[1000,3000](1000,200,0)你(3500,500,0)好\n[5000,1500](5000,500,0)世(6000,500,0)界' } } }))
+  const found = await lookup(track, 270)
+  assert.deepEqual(found.lines[0].words, [{ text: '你', at: 1, end: 1.2 }, { text: '好', at: 3.5, end: 4 }])
 })
 
 test('honors rate limiting instead of retrying throttled lyric sources', async () => {
