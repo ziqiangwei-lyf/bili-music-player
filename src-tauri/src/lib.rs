@@ -1,4 +1,5 @@
 mod stream;
+mod audio_cache;
 mod android_update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -13,10 +14,10 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![stream::listen1_stream, android_update::android_update])
+        .invoke_handler(tauri::generate_handler![stream::listen1_stream, stream::listen1_cached, android_update::android_update])
         .setup(|app| {
             use tauri::Manager;
-            app.manage(stream::AudioTransport::start()?);
+            app.manage(stream::AudioTransport::start(app.path().app_cache_dir()?.join("audio"))?);
             let window = &app.config().app.windows[0];
             tauri::WebviewWindowBuilder::from_config(app, window)?
                 .build()?;

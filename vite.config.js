@@ -6,7 +6,7 @@ const mediaAllowed = url => url.protocol === 'https:' && !url.username && !url.p
 const apiAllowed = url => url.origin === 'https://api.bilibili.com' &&
   ['/x/web-interface/search/type', '/x/web-interface/view', '/x/player/playurl', '/x/web-interface/archive/related'].includes(url.pathname)
 const neteaseAllowed = url => url.origin === 'https://music.163.com' &&
-  ['/api/v6/playlist/detail', '/api/song/detail'].includes(url.pathname)
+  ['/api/v6/playlist/detail', '/api/song/detail', '/api/search/get/web', '/api/song/lyric/v1'].includes(url.pathname)
 export default defineConfig({
   plugins: [{ name: 'listen1-dev-transport', configureServer(server) {
     server.middlewares.use('/__netease-api', async (req, res) => {

@@ -1,9 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { recommendationSeeds, librarySignature, filterRecommendations, recommendationBatch, categoryBatch } from '../src/recommendations.js'
+import { playCount, popularRecommendations, formatPlayCount } from '../src/recommendations.js'
 const track=(n,title,extra={})=>({bvid:'BV'+String(n).padStart(10,'0'),title,artist:'音乐作者'+n,...extra})
 const favorite=track(1,'《晴天》-周杰伦'), inList=track(2,'《千本桜》-初音ミク'), recent=track(3,'《稻香》-周杰伦')
 const library={favorites:[favorite],playlists:[{name:'私人歌单',tracks:[inList]}],history:[recent]}
+test('normalizes Bilibili view counts, excludes unknown/low views and ranks popular videos first',()=>{
+ assert.equal(playCount('1,200,000'),1200000);assert.equal(playCount('12.3万'),123000);assert.equal(playCount('1.2亿'),120000000)
+ assert.equal(playCount('unknown'),0);assert.equal(playCount(-1),0)
+ const candidates=[track(1,'low',{plays:99999}),track(2,'boundary',{plays:100000}),track(3,'high',{plays:'200万'}),track(4,'unknown')]
+ assert.deepEqual(popularRecommendations(candidates).map(t=>t.bvid),[track(3,'').bvid,track(2,'').bvid])
+ assert.equal(candidates[0].title,'low');assert.equal(formatPlayCount(1250000),'125万')
+})
 test('category discovery fetches another page when compilations or seen songs exhaust candidates', async () => {
  const calls=[], partial=[]
  const empty={favorites:[],playlists:[],history:[]}
@@ -16,6 +24,23 @@ test('category discovery fetches another page when compilations or seen songs ex
  const controller=new AbortController(); let requested=0
  await assert.rejects(categoryBatch('欧美',0,async()=>{requested++;controller.abort();return []},t=>t,{signal:controller.signal}),/Aborted/)
  assert.equal(requested,1)
+})
+test('category discovery can preload three future pages instead of stopping after the first twelve', async () => {
+ const calls=[]
+ const result=await categoryBatch('欧美',0,async(_query,page)=>{
+  calls.push(page)
+  return Array.from({length:12},(_,i)=>track(page*100+i,`《Song ${page*100+i}》`))
+ },tracks=>tracks,{minimum:36})
+ assert.deepEqual(calls,[1,2,3]);assert.equal(result.tracks.length,36);assert.equal(result.nextPage,3)
+})
+test('cached batches exclude both video IDs and alternate recordings on consecutive pages',()=>{
+ const empty={favorites:[],playlists:[],history:[]}
+ const first=Array.from({length:12},(_,i)=>track(300+i,`《Song ${i}》`))
+ const pool=[...first,track(400,'《Song 0》现场版'),...Array.from({length:36},(_,i)=>track(500+i,`《Song ${i+12}》`))]
+ const second=filterRecommendations(pool,empty,{},160,first).slice(0,12)
+ const third=filterRecommendations(pool,empty,{},160,[...first,...second]).slice(0,12)
+ assert.equal(second.length,12);assert.equal(third.length,12)
+ assert.equal(new Set([...first,...second,...third].map(t=>t.title.match(/《(.*?)》/)[1])).size,36)
 })
 test('uses all three library sources and rotates the seed pool without sending playlist names',()=>{
  const seeds=recommendationSeeds(library)
@@ -59,4 +84,29 @@ test('recommendation exposure history is bounded and expires without erasing rec
  assert.deepEqual(recentRecommendationTracks([expired,fresh],now),[fresh])
  assert.equal(recentRecommendationTracks(Array.from({length:700},(_,i)=>({track:track(100+i,'new'),at:now})),now).length,600)
  assert.equal(Object.keys(recommendationCategories).length,6)
+})
+
+test('category query rotation continues past an empty query and resumes the right page', async () => {
+ const { categoryBatch } = await import('../src/recommendations.js')
+ const calls = []
+ const result = await categoryBatch(['华语 MV', '华语 经典', '华语 歌曲'], 0, async (query,page) => {
+  calls.push([query,page])
+  return query.includes('MV') ? [] : [track(calls.length + 500, '《独立歌曲' + calls.length + '》')]
+ }, tracks => tracks, { minimum: 36 })
+ assert.deepEqual(calls, [['华语 MV',1],['华语 经典',1],['华语 歌曲',1]])
+ assert.equal(result.nextPage,3)
+ calls.length = 0
+ await categoryBatch(['华语 MV','华语 经典','华语 歌曲'],result.nextPage,async(q,p)=>{calls.push([q,p]);return []},x=>x)
+ assert.equal(calls[0][1],2)
+})
+test('category filtering rejects stories and short multi-song lists while retaining complete singles', () => {
+ const candidates = [
+  track(600,'你可能不认识TeddyLoid，但你一定听过他的歌'),
+  track(601,'2022年即将爆火的八首古风歌曲'),
+  track(602,'周杰伦仅用10分钟为张韶涵创作《亲爱的，那不是爱情》'),
+  track(603,'十大网红成名曲你都知道吗'),
+  track(604,'《青鸟》完整现场',{category:'音乐现场'}),
+  track(605,'《歌曲》解读',{category:'乐评盘点'}),
+ ]
+ assert.deepEqual(filterRecommendations(candidates,{favorites:[],playlists:[],history:[]}).map(x=>x.bvid),[track(604,'').bvid])
 })
