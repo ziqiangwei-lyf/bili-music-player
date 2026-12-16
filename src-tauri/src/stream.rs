@@ -1,12 +1,17 @@
 //! Local transport equivalent of Listen1's extension media request-header rules.
-//! Forward response bodies as a stream, including Range/206; never buffer a track.
+//! Stream Range/206 responses immediately and cache only complete audio on disk.
 use std::{collections::HashMap, io::{Read, Write}, net::{TcpListener, TcpStream}, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}}, time::Duration};
 use reqwest::{blocking::Client, Url};
+use std::path::{Path, PathBuf};
+use crate::audio_cache;
+#[derive(Clone)]
+struct MediaTarget { url: String, backups: Vec<String>, key: Option<String> }
 
 #[derive(Clone)]
 pub struct AudioTransport {
     port: u16,
-    targets: Arc<Mutex<HashMap<String, String>>>,
+    targets: Arc<Mutex<HashMap<String, MediaTarget>>>,
+    cache_dir: PathBuf,
 }
 fn valid_audio(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else { return false };
@@ -14,11 +19,16 @@ fn valid_audio(value: &str) -> bool {
         url.host_str().is_some_and(|host| ["bilivideo.com", "bilivideo.cn", "akamaized.net"].iter().any(|suffix| host.ends_with(&format!(".{suffix}"))))
 }
 impl AudioTransport {
-    pub fn start() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn start(cache_dir: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&cache_dir)?;
+        for entry in std::fs::read_dir(&cache_dir)?.flatten() {
+            if entry.path().extension().is_some_and(|ext| ext == "part") { let _ = std::fs::remove_file(entry.path()); }
+        }
+        let cache = cache_dir.clone();
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let targets = Arc::new(Mutex::new(HashMap::<String, String>::new()));
-        let client = Client::builder().connect_timeout(Duration::from_secs(10))
+        let targets = Arc::new(Mutex::new(HashMap::<String, MediaTarget>::new()));
+        let client = Client::builder().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(90))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() < 3 && valid_audio(attempt.url().as_str()) { attempt.follow() } else { attempt.stop() }
             })).build()?;
@@ -27,27 +37,35 @@ impl AudioTransport {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 if active.fetch_add(1, Ordering::SeqCst) >= 8 { active.fetch_sub(1, Ordering::SeqCst); continue }
-                let client = client.clone(); let targets = shared.clone(); let count = active.clone();
+                let client = client.clone(); let targets = shared.clone(); let count = active.clone(); let cache = cache.clone();
                 std::thread::spawn(move || {
-                    let _ = serve(stream, &client, &targets);
+                    let _ = serve(stream, &client, &targets, &cache);
                     count.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
-        Ok(Self { port, targets })
+        Ok(Self { port, targets, cache_dir })
     }
 }
 #[tauri::command]
-pub fn listen1_stream(url: String, token: String, state: tauri::State<'_, AudioTransport>) -> Result<String, String> {
+pub fn listen1_stream(url: String, token: String, key: Option<String>, urls: Option<Vec<String>>, state: tauri::State<'_, AudioTransport>) -> Result<String, String> {
     let url = url.replacen("http://", "https://", 1);
     if !valid_audio(&url) || token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid audio URL or session".into());
     }
     let mut targets = state.targets.lock().map_err(|_| "Audio transport unavailable")?;
-    targets.insert(token.clone(), url);
+    let key = key.filter(|key| audio_cache::valid_key(key));
+    targets.insert(token.clone(), MediaTarget { url, key, backups: urls.unwrap_or_default().into_iter().filter(|url| valid_audio(url)).take(2).collect() });
     Ok(format!("http://127.0.0.1:{}/media/{}", state.port, token))
 }
-fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String, String>>) -> Result<(), Box<dyn std::error::Error>> {
+#[tauri::command]
+pub fn listen1_cached(key: String, token: String, state: tauri::State<'_, AudioTransport>) -> Result<Option<String>, String> {
+    if !audio_cache::valid_key(&key) || token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Invalid cache request".into()); }
+    if !audio_cache::path(&state.cache_dir, &key).is_file() { return Ok(None); }
+    state.targets.lock().map_err(|_| "Audio transport unavailable")?.insert(token.clone(), MediaTarget { url: String::new(), key: Some(key), backups: vec![] });
+    Ok(Some(format!("http://127.0.0.1:{}/media/{}", state.port, token)))
+}
+fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String, MediaTarget>>, cache: &Path) -> Result<(), Box<dyn std::error::Error>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
     let mut input = Vec::new();
@@ -63,21 +81,32 @@ fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String,
         stream.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")?; return Ok(())
     }
     let token = parts[1].strip_prefix("/media/").unwrap_or("");
-    let url = targets.lock().map_err(|_| "Poisoned transport")?.get(token).cloned();
-    let Some(url) = url else {
+    let target = targets.lock().map_err(|_| "Poisoned transport")?.get(token).cloned();
+    let Some(target) = target else {
         stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")?; return Ok(())
     };
+    let range = text.lines().find_map(|line| line.split_once(':').filter(|(key,_)| key.eq_ignore_ascii_case("range")).map(|(_,value)| value.trim()));
+    if let Some(key) = &target.key {
+        let file = audio_cache::path(cache, key);
+        if file.is_file() { audio_cache::serve(&mut stream, &file, parts[0], range)?; return Ok(()); }
+    }
+    let mut selected = None;
+    for url in std::iter::once(&target.url).chain(target.backups.iter()) {
     let mut request = client.request(if parts[0] == "HEAD" { reqwest::Method::HEAD } else { reqwest::Method::GET }, url)
         .header("Referer", "https://www.bilibili.com/").header("User-Agent", "Mozilla/5.0")
         .header("Accept-Encoding", "identity");
-    for line in lines {
+    for line in lines.clone() {
         if let Some((key, value)) = line.split_once(':') {
             if key.eq_ignore_ascii_case("range") || key.eq_ignore_ascii_case("if-range") { request = request.header(key, value.trim()); }
         }
     }
-    let mut response = match request.send() {
-        Ok(value) => value,
-        Err(_) => { stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")?; return Ok(()) }
+    if let Ok(response) = request.send() {
+        if response.status().is_success() { selected = Some(response); break; }
+    }
+    }
+    let Some(mut response) = selected else {
+        stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return Ok(());
     };
     write!(stream, "HTTP/1.1 {} {}\r\nConnection: close\r\n", response.status().as_u16(), response.status().canonical_reason().unwrap_or("Response"))?;
     for name in ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"] {
@@ -85,7 +114,14 @@ fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String,
     }
     stream.write_all(b"\r\n")?;
     stream.flush()?;
-    if parts[0] == "GET" { std::io::copy(&mut response, &mut stream)?; }
+    if parts[0] == "GET" {
+        let expected = response.content_length().unwrap_or(0);
+        let audio_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|value| value.starts_with("audio/") || value.starts_with("video/mp4") || value.starts_with("application/octet-stream"));
+        let full = response.status().as_u16() == 200 || response.headers().get("content-range").and_then(|v| v.to_str().ok()).is_some_and(|value| value == format!("bytes 0-{}/{}", expected.saturating_sub(1), expected));
+        if let Some(key) = target.key.filter(|_| full && audio_type && response.status().is_success()) {
+            audio_cache::copy_complete(&mut response, &mut stream, &audio_cache::path(cache, &key), expected)?;
+        } else { std::io::copy(&mut response, &mut stream)?; }
+    }
     Ok(())
 }
 #[cfg(test)]
@@ -122,8 +158,8 @@ mod streaming_tests {
         let address=proxy.local_addr().unwrap();
         let worker=std::thread::spawn(move || {
             let (stream,_)=proxy.accept().unwrap();
-            let targets=Mutex::new(HashMap::from([("test-token".to_owned(),url)]));
-            let _=serve(stream,&Client::new(),&targets);
+            let targets=Mutex::new(HashMap::from([("test-token".to_owned(), MediaTarget { url, key: None, backups: vec![] })]));
+            let _=serve(stream,&Client::new(),&targets, &std::env::temp_dir());
         });
         let mut socket=TcpStream::connect(address).unwrap();
         socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

@@ -82,15 +82,17 @@ export function lyricFill(line, seconds, nextAt, duration) {
   return 100 * progress(line.at, Math.min(until ?? estimate, Math.max(estimate, line.at + 6)))
 }
 
-export function supportedAudioUrl(audio) {
+export function supportedAudioUrls(audio) {
+  const urls = []
   for (const value of [audio?.baseUrl, audio?.base_url, ...(audio?.backupUrl || audio?.backup_url || [])]) {
     try {
       const url = new URL(value)
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) continue
       if (!['bilivideo.com', 'bilivideo.cn', 'akamaized.net'].some(host => url.hostname.endsWith('.' + host))) continue
       url.protocol = 'https:'
-      return url.href
+      if (!urls.includes(url.href)) urls.push(url.href)
     } catch { /* Continue to another CDN address for this same audio track. */ }
   }
-  return null
+  return urls
 }
+export const supportedAudioUrl = audio => supportedAudioUrls(audio)[0] || null

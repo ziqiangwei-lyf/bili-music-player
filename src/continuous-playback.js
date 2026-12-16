@@ -14,7 +14,14 @@ export function installContinuousPlayback(player, events = window, documentEvent
     }, 0)
   }
   const onHowlEnd = () => reconcile(true)
-  const bind = () => {
+  const bind = event => {
+    if (event?.detail?.type === 'BG_PLAYER:LOAD') {
+      const audio = player.currentAudio
+      if (audio?.howl?.state() === 'unloaded') {
+        audio.howl = null
+        delete player._media_uri_list[audio.id]
+      }
+    }
     const next = player.currentHowl?._sounds?.[0]?._node
     if (node !== next || howl !== player.currentHowl) {
       clearTimeout(pending)

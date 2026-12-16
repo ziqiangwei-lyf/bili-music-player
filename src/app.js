@@ -502,6 +502,37 @@ window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]') && document.body.classList.contains('show-now-playing')) setNowOpen(false)
 })
 let playbackTimer, playbackLoading = false
+let playbackRetryId, playbackRetryCount = 0, playbackRetryTimer
+function retryPlayback() {
+  if (!current()) return false
+  const id = toListen1(current()).id
+  if (playbackRetryId !== id) { playbackRetryId = id; playbackRetryCount = 0 }
+  if (playbackRetryCount >= 1) return false
+  playbackRetryCount++
+  clearTimeout(playbackRetryTimer)
+  const position = media?.currentTime || 0
+  const chosenIndex = index
+  $('player-status').textContent = '音频连接中断，正在重新连接同一首歌…'
+  playbackRetryTimer = setTimeout(() => {
+    if (!current() || toListen1(current()).id !== id || index !== chosenIndex) return
+    const track = player.currentAudio
+    track?.howl?.unload()
+    if (track) { track.howl = null; delete player._media_uri_list[track.id] }
+    if (position > 0) {
+      const resume = event => {
+        if (player.currentAudio?.id !== id) { window.removeEventListener('listen1-player', resume); return }
+        if (event.detail.type === 'BG_PLAYER:PLAY_STATE' && event.detail.data.reason === 'Playing') {
+          window.removeEventListener('listen1-player', resume)
+          seekTo(position)
+        }
+      }
+      window.addEventListener('listen1-player', resume)
+      setTimeout(() => window.removeEventListener('listen1-player', resume), 20000)
+    }
+    startTrack(chosenIndex, true)
+  }, 750)
+  return true
+}
 function watchPlayback() {
   playbackLoading = true
   clearTimeout(playbackTimer)
@@ -509,13 +540,16 @@ function watchPlayback() {
   playbackTimer = setTimeout(() => {
     if (current()?.bvid === bvid && !media?.ready) {
       playbackLoading = false
+      if (retryPlayback()) return
       scheduleRecommendations()
       $('player-status').textContent = '音频加载超时，点击底部播放按钮重试。'
       renderTransport()
     }
   }, 20000)
 }
-function startTrack(nextIndex) {
+function startTrack(nextIndex, retry = false) {
+  clearTimeout(playbackRetryTimer)
+  if (!retry) { playbackRetryId = null; playbackRetryCount = 0 }
   if (!queue[nextIndex]) return
   index = nextIndex
   media = null
@@ -535,6 +569,8 @@ window.addEventListener('listen1-error', event => { $('player-status').textConte
 window.addEventListener('listen1-player', event => {
   const { type, data } = event.detail
   if (type === 'BG_PLAYER:LOAD' && data?.currentPlaying?.id) {
+    clearTimeout(playbackRetryTimer)
+    if (playbackRetryId !== data.currentPlaying.id) { playbackRetryId = data.currentPlaying.id; playbackRetryCount = 0 }
     applyPlaybackMode()
     pauseRecommendations()
     const found = queue.findIndex(track => toListen1(track).id === data.currentPlaying.id)
@@ -550,6 +586,7 @@ window.addEventListener('listen1-player', event => {
   if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
     playbackLoading = false
     clearTimeout(playbackTimer)
+    if (retryPlayback()) return
     scheduleRecommendations()
     $('player-status').textContent = '所选歌曲暂时无法播放，点击播放重试或查看原视频。'
   }
@@ -1025,6 +1062,7 @@ $('play').onclick = () => {
     if (track) { track.howl = null; delete player._media_uri_list[track.id] }
     startTrack(index); return
   }
+  clearTimeout(playbackRetryTimer)
   command(media?.paused ? 'play' : 'pause')
 }
 $('current-favorite').innerHTML = icon('heart')

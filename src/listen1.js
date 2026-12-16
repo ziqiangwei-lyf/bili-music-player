@@ -1,4 +1,4 @@
-import { supportedAudioUrl } from './playback.js'
+import { supportedAudioUrls } from './playback.js'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { installContinuousPlayback } from './continuous-playback.js'
 import { playCount } from './recommendations.js'
@@ -57,7 +57,14 @@ window.listen1Bootstrap = async (track, success, failure) => {
   const controller = new AbortController()
   bootstrapRequest = controller
   const timer = setTimeout(() => controller.abort(), 15000)
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
+  const active = () => bootstrapRequest === controller && window.threadPlayer.currentAudio?.id === track.id
   try {
+    if (native) {
+      const cached = await invoke('listen1_cached', { key: track.id, token }).catch(() => null)
+      if (!active()) return
+      if (cached) { success({ url: cached, platform: 'bilibili' }); return }
+    }
     const [bvid, pageCid] = track.id.slice('bitrack_v_'.length).split('-')
     const view = await requestBilibili('https://api.bilibili.com/x/web-interface/view?' + new URLSearchParams({ bvid }), controller.signal)
     if (view.data.data.bvid && view.data.data.bvid !== bvid) throw new Error('音频来源与所选歌曲不一致，请重新搜索')
@@ -65,10 +72,11 @@ window.listen1Bootstrap = async (track, success, failure) => {
     const cid = pageCid ? pages.find(page => String(page.cid) === pageCid)?.cid : pages[0]?.cid
     if (!cid) throw new Error('无法读取视频音频信息')
     const result = await requestBilibili('https://api.bilibili.com/x/player/playurl?' + new URLSearchParams({ fnval: '16', bvid, cid: String(cid) }), controller.signal)
-    const sound = supportedAudioUrl(result.data.data.dash?.audio?.[0])
+    const urls = supportedAudioUrls(result.data.data.dash?.audio?.[0])
+    const sound = urls[0]
     if (!sound) throw new Error('该视频没有可用音频')
     if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return
-    const url = native ? await invoke('listen1_stream', { url: sound, token: Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('') }) : '/__listen1-media?url=' + encodeURIComponent(sound.replace(/^http:/, 'https:'))
+    const url = native ? await invoke('listen1_stream', { url: sound, urls: urls.slice(1), key: track.id, token }) : '/__listen1-media?url=' + encodeURIComponent(sound.replace(/^http:/, 'https:'))
     if (bootstrapRequest === controller && window.threadPlayer.currentAudio?.id === track.id) success({ url, platform: 'bilibili' })
   } catch (error) {
     if (bootstrapRequest !== controller || window.threadPlayer.currentAudio?.id !== track.id) return

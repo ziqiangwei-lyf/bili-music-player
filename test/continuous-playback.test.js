@@ -49,3 +49,19 @@ test('does not advance a paused song that has not ended', async () => {
   assert.deepEqual(f.calls, [])
   dispose()
 })
+test('replaying an unloaded track discards its expired media URL before resolving audio', () => {
+  const f = fixture()
+  f.node.ended = false
+  const old = { state: () => 'unloaded', _sounds: [{ _node: f.node }] }
+  f.player.currentHowl = old
+  f.player.currentAudio = { id: 'song-1', howl: old }
+  f.player._media_uri_list = { 'song-1': 'expired', 'song-2': 'other' }
+  const dispose = installContinuousPlayback(f.player, f.events, f.doc)
+  const event = new Event('listen1-player')
+  event.detail = { type: 'BG_PLAYER:LOAD' }
+  f.events.dispatchEvent(event)
+  assert.equal(f.player.currentAudio.howl, null)
+  assert.equal(f.player._media_uri_list['song-1'], undefined)
+  assert.equal(f.player._media_uri_list['song-2'], 'other')
+  dispose()
+})
