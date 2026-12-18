@@ -5,7 +5,7 @@ use reqwest::{blocking::Client, Url};
 use std::path::{Path, PathBuf};
 use crate::audio_cache;
 #[derive(Clone)]
-struct MediaTarget { url: String, backups: Vec<String>, key: Option<String> }
+struct MediaTarget { url: String, backups: Vec<String>, key: Option<String>, resolve_on_open: bool }
 
 #[derive(Clone)]
 pub struct AudioTransport {
@@ -55,16 +55,75 @@ pub fn listen1_stream(url: String, token: String, key: Option<String>, urls: Opt
     }
     let mut targets = state.targets.lock().map_err(|_| "Audio transport unavailable")?;
     let key = key.filter(|key| audio_cache::valid_key(key));
-    targets.insert(token.clone(), MediaTarget { url, key, backups: urls.unwrap_or_default().into_iter().filter(|url| valid_audio(url)).take(2).collect() });
+    targets.insert(token.clone(), MediaTarget { url, key, resolve_on_open: false, backups: urls.unwrap_or_default().into_iter().filter(|url| valid_audio(url)).take(2).collect() });
     Ok(format!("http://127.0.0.1:{}/media/{}", state.port, token))
 }
 #[tauri::command]
 pub fn listen1_cached(key: String, token: String, state: tauri::State<'_, AudioTransport>) -> Result<Option<String>, String> {
     if !audio_cache::valid_key(&key) || token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Invalid cache request".into()); }
     if !audio_cache::path(&state.cache_dir, &key).is_file() { return Ok(None); }
-    state.targets.lock().map_err(|_| "Audio transport unavailable")?.insert(token.clone(), MediaTarget { url: String::new(), key: Some(key), backups: vec![] });
+    state.targets.lock().map_err(|_| "Audio transport unavailable")?.insert(token.clone(), MediaTarget { url: String::new(), key: Some(key), backups: vec![], resolve_on_open: false });
     Ok(Some(format!("http://127.0.0.1:{}/media/{}", state.port, token)))
 }
+#[cfg(target_os = "android")]
+impl AudioTransport {
+    pub fn prepare_queue(&self, tracks: &mut [serde_json::Value]) -> Result<(), String> {
+        if tracks.is_empty() || tracks.len() > 300 {
+            return Err("播放队列为空或超出上限".into());
+        }
+        let mut pending = HashMap::new();
+        for track in tracks {
+            let key = track["id"].as_str().filter(|id| audio_cache::valid_key(id))
+                .ok_or("无效的歌曲编号")?.to_owned();
+            let token = track["token"].as_str()
+                .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or("无效的播放会话")?.to_owned();
+            track["url"] = serde_json::json!(format!("http://127.0.0.1:{}/media/{}", self.port, token));
+            pending.insert(token, MediaTarget {
+                url: String::new(), backups: vec![], key: Some(key), resolve_on_open: true,
+            });
+        }
+        let mut targets = self.targets.lock().map_err(|_| "音频服务暂不可用")?;
+        targets.retain(|_, target| !target.resolve_on_open);
+        targets.extend(pending);
+        Ok(())
+    }
+}
+
+fn resolve_bilibili(client: &Client, key: &str) -> Option<Vec<String>> {
+    let id = key.strip_prefix("bitrack_v_")?;
+    let (bvid, part) = id.split_once('-').map_or((id, None), |(bvid, cid)| (bvid, Some(cid)));
+    if bvid.len() != 12 || !bvid.starts_with("BV") || !bvid.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let api = |path: &str, params: &[(&str, &str)]| -> Option<serde_json::Value> {
+        let response = client.get(format!("https://api.bilibili.com{path}"))
+            .query(params).timeout(Duration::from_secs(7))
+            .header("Referer", "https://www.bilibili.com/")
+            .header("User-Agent", "Mozilla/5.0").header("Cookie", "buvid3=0")
+            .send().ok()?.error_for_status().ok()?.text().ok()?;
+        let value: serde_json::Value = serde_json::from_str(&response).ok()?;
+        (value["code"].as_i64() == Some(0)).then_some(value)
+    };
+    let view = api("/x/web-interface/view", &[("bvid", bvid)])?;
+    if view["data"]["bvid"].as_str()? != bvid { return None; }
+    let cid = view["data"]["pages"].as_array()?.iter()
+        .filter_map(|page| page["cid"].as_u64())
+        .find(|cid| part.is_none_or(|wanted| cid.to_string() == wanted))?.to_string();
+    let play = api("/x/player/playurl", &[("fnval", "16"), ("bvid", bvid), ("cid", &cid)])?;
+    let audio = &play["data"]["dash"]["audio"][0];
+    let sources = ["baseUrl", "base_url"].iter().filter_map(|key| audio[*key].as_str())
+        .chain(["backupUrl", "backup_url"].iter().filter_map(|key| audio[*key].as_array())
+            .flatten().filter_map(serde_json::Value::as_str));
+    let mut urls = Vec::new();
+    for source in sources {
+        let url = source.replacen("http://", "https://", 1);
+        if valid_audio(&url) && !urls.contains(&url) { urls.push(url); }
+        if urls.len() == 3 { break; }
+    }
+    (!urls.is_empty()).then_some(urls)
+}
+
 fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String, MediaTarget>>, cache: &Path) -> Result<(), Box<dyn std::error::Error>> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(15)))?;
@@ -90,8 +149,13 @@ fn serve(mut stream: TcpStream, client: &Client, targets: &Mutex<HashMap<String,
         let file = audio_cache::path(cache, key);
         if file.is_file() { audio_cache::serve(&mut stream, &file, parts[0], range)?; return Ok(()); }
     }
+    let resolved = if target.resolve_on_open {
+        target.key.as_deref().and_then(|key| resolve_bilibili(client, key)).unwrap_or_default()
+    } else {
+        std::iter::once(target.url.clone()).chain(target.backups.clone()).collect()
+    };
     let mut selected = None;
-    for url in std::iter::once(&target.url).chain(target.backups.iter()) {
+    for url in &resolved {
     let mut request = client.request(if parts[0] == "HEAD" { reqwest::Method::HEAD } else { reqwest::Method::GET }, url)
         .header("Referer", "https://www.bilibili.com/").header("User-Agent", "Mozilla/5.0")
         .header("Accept-Encoding", "identity");
@@ -158,7 +222,7 @@ mod streaming_tests {
         let address=proxy.local_addr().unwrap();
         let worker=std::thread::spawn(move || {
             let (stream,_)=proxy.accept().unwrap();
-            let targets=Mutex::new(HashMap::from([("test-token".to_owned(), MediaTarget { url, key: None, backups: vec![] })]));
+            let targets=Mutex::new(HashMap::from([("test-token".to_owned(), MediaTarget { url, key: None, backups: vec![], resolve_on_open: false })]));
             let _=serve(stream,&Client::new(),&targets, &std::env::temp_dir());
         });
         let mut socket=TcpStream::connect(address).unwrap();

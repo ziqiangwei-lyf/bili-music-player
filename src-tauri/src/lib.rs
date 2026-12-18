@@ -14,7 +14,7 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![stream::listen1_stream, stream::listen1_cached, android_update::android_update])
+        .invoke_handler(tauri::generate_handler![stream::listen1_stream, stream::listen1_cached, android_update::android_update, android_update::android_playback])
         .setup(|app| {
             use tauri::Manager;
             app.manage(stream::AudioTransport::start(app.path().app_cache_dir()?.join("audio"))?);

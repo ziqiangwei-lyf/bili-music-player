@@ -575,7 +575,8 @@ window.addEventListener('listen1-player', event => {
     if (found >= 0) index = found
     document.querySelectorAll('.track').forEach((row, position) => row.classList.toggle('is-current', visibleTracks()[position]?.bvid === current()?.bvid))
     media = null
-    watchPlayback()
+    if (!androidPlayback) watchPlayback()
+    else { playbackLoading = !player.playing; $('player-status').textContent = playbackLoading ? '正在连接 B 站音频…' : '' }
     renderNowTrack(current())
     $('source-link').href = videoPage(current()?.bvid || '')
     prepareLyrics(current())
@@ -584,7 +585,7 @@ window.addEventListener('listen1-player', event => {
   if (type === 'BG_PLAYER:PLAY_FAILED' || type === 'BG_PLAYER:RETRIEVE_URL_FAIL_ALL') {
     playbackLoading = false
     clearTimeout(playbackTimer)
-    if (retryPlayback()) return
+    if (!androidPlayback && retryPlayback()) return
     scheduleRecommendations()
     const reason = { resolve: '无法获取音源', load: '音频加载失败', play: '无法开始播放' }[data?.stage] ?? '暂时无法播放'
     $('player-status').textContent = `${reason}，点击播放重试或查看原视频。`
@@ -1057,7 +1058,7 @@ $('next').innerHTML = icon('next')
 $('previous').onclick = () => player.skip('prev')
 $('next').onclick = () => player.skip('next')
 $('play').onclick = () => {
-  if (current() && !media?.ready) {
+  if (!androidPlayback && current() && !media?.ready) {
     const track = player.currentAudio
     track?.howl?.unload()
     if (track) { track.howl = null; delete player._media_uri_list[track.id] }

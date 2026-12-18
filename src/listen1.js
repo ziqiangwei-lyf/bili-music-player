@@ -2,6 +2,7 @@ import { supportedAudioUrls } from './playback.js'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { installContinuousPlayback } from './continuous-playback.js'
 import { playCount } from './recommendations.js'
+import { AndroidPlayer } from './android-player.js'
 const native = isTauri()
 // Match the extension request instead of sending the app's tauri:// Origin.
 const apiHeaders = { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/', Cookie: 'buvid3=0', Origin: '' }
@@ -122,7 +123,9 @@ export function toListen1(track) {
 export function coverUrl(value) {
   return typeof value === 'string' ? value.replace(/^http:\/\//i, 'https://') : ''
 }
-export const player = window.threadPlayer
-player.setMode('front')
-
-installContinuousPlayback(player)
+export const androidPlayback = native && /Android/i.test(navigator.userAgent)
+export const player = androidPlayback ? new AndroidPlayer() : window.threadPlayer
+if (!androidPlayback) {
+  player.setMode('front')
+  installContinuousPlayback(player)
+}

@@ -8,6 +8,13 @@ if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) xml = xml.repl
 if (!xml.includes('android:enableOnBackInvokedCallback')) xml = xml.replace('<application', '<application android:enableOnBackInvokedCallback="true"')
 if (!xml.includes('${applicationId}.updates')) xml = xml.replace('</application>', `<provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>`)
 if (!xml.includes('UpdateInstallReceiver')) xml = xml.replace('</application>', '<receiver android:name="com.robin.bilimusic.sync.UpdateInstallReceiver" android:exported="false"/></application>')
+for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'WAKE_LOCK']) {
+  const name = `android.permission.${permission}`
+  if (!xml.includes(`"${name}"`)) xml = xml.replace('<application', `<uses-permission android:name="${name}"/><application`)
+}
+if (!xml.includes('.PlaybackService')) {
+  xml = xml.replace('</application>', '<service android:name="com.robin.bilimusic.sync.PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback"/></application>')
+}
 await writeFile(manifest, xml)
 await mkdir(new URL('res/xml/', base), { recursive: true })
 await writeFile(new URL('res/xml/network_security_config.xml', base), `<?xml version="1.0" encoding="utf-8"?>
@@ -40,6 +47,9 @@ if (!build.includes('create("release")')) {
     buildTypes {`)
   build = build.replace('getByName("release") {', 'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")')
 }
+if (!build.includes('androidx.media3:media3-exoplayer')) {
+  build += '\ndependencies {\n    implementation("androidx.media3:media3-exoplayer:1.9.4")\n    implementation("androidx.media3:media3-session:1.9.4")\n}\n'
+}
 await writeFile(gradle, build)
 
 await writeFile(new URL('res/xml/update_paths.xml', base), '<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="updates" path="updates/"/></paths>')
@@ -47,7 +57,9 @@ const nativeDir = new URL('java/com/robin/bilimusic/sync/', base)
 await mkdir(nativeDir, { recursive: true })
 await writeFile(new URL('UpdaterPlugin.kt', nativeDir), await readFile(new URL('../android/UpdaterPlugin.kt', import.meta.url), 'utf8'))
 
-await writeFile(new URL('UpdateInstallReceiver.kt', nativeDir), await readFile(new URL('../android/UpdateInstallReceiver.kt', import.meta.url), 'utf8'))
+for (const file of ['UpdateInstallReceiver.kt', 'PlaybackService.kt', 'PlaybackBridge.kt']) {
+  await writeFile(new URL(file, nativeDir), await readFile(new URL(`../android/${file}`, import.meta.url), 'utf8'))
+}
 
 // The hosted CI egress is repeatedly rate-limited by Maven Central.
 // Prefer Google's documented Central mirror; keep the canonical source as fallback.

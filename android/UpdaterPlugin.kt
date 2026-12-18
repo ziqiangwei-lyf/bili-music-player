@@ -32,9 +32,17 @@ import java.util.concurrent.Executors
 @InvokeArg
 class UpdateArgs { var action: String = "status"; var url: String = ""; var digest: String = "" }
 
+@InvokeArg
+class PlaybackArgs { var payload: String = "" }
+
 @TauriPlugin
 class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
     private val executor = Executors.newSingleThreadExecutor()
+    private val player = PlaybackBridge(activity)
+    @Command
+    fun playback(invoke: Invoke) {
+        player.dispatch(invoke, invoke.parseArgs(PlaybackArgs::class.java).payload)
+    }
     @Volatile private var phase = "idle"
     @Volatile private var received = 0L
     @Volatile private var total = 0L
@@ -73,6 +81,7 @@ class UpdaterPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
     override fun onDestroy(activity: AppCompatActivity) {
+        player.release()
         networkCallback?.let { connectivity.unregisterNetworkCallback(it) }
         proxyReceiver?.let { activity.unregisterReceiver(it) }
     }
