@@ -5,6 +5,7 @@ export class AndroidPlayer {
   index = -1
   playing = false
   #state = null
+  #receivedAt = 0
   #mode = 0
   #volume = 1
   #pendingQueue = false
@@ -27,7 +28,12 @@ export class AndroidPlayer {
     if (!this.#state?.id) return null
     return {
       state: () => this.#state?.ready ? 'loaded' : 'loading',
-      seek: () => (this.#state?.position || 0) / 1000,
+      playing: () => this.playing,
+      seek: () => {
+        const position = this.#state?.position || 0
+        const elapsed = this.playing ? Math.min(500, performance.now() - this.#receivedAt) : 0
+        return Math.min(position + elapsed, this.#state?.duration || Infinity) / 1000
+      },
       duration: () => (this.#state?.duration || 0) / 1000,
     }
   }
@@ -88,6 +94,7 @@ export class AndroidPlayer {
       const previous = this.#state
       const changed = this.index !== state.index
       this.#state = state
+      this.#receivedAt = performance.now()
       this.index = state.index
       this.playing = state.playing
       if (changed) this.#emit('BG_PLAYER:LOAD', { currentPlaying: this.currentAudio })
