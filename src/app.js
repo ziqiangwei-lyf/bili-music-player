@@ -171,6 +171,8 @@ function renderCollection() {
   $('playlist-selected-name').textContent = selected ? `${selected.name} · ${selected.tracks.length} 首` : ''
   $('playlist-like-all').disabled = $('playlist-copy-all').disabled = !selected || selected.tracks.length === 0
   const tracks = visibleTracks()
+  $('playlist-playback').hidden = tab !== 'favorites' && !selected
+  $('playlist-play-all').disabled = tracks.length === 0
   $('collection-empty').hidden = tracks.length > 0 || !!request || tab === 'discover'
   $('list-heading').hidden = tracks.length === 0
   if (tab !== 'discover') $('collection-status').textContent = tracks.length ? `${tracks.length} 首` :
@@ -183,10 +185,7 @@ function renderCollection() {
       art.onerror = () => art.replaceWith(node('span', 'art-placeholder'))
     }
     const name = button(`播放：${track.title}`, () => {
-      queue = [...tracks]
-      index = -1
-      player.setNewPlaylist(tracks.map(toListen1))
-      startTrack(position)
+      playTracks(tracks, position)
     })
     name.className = 'track-title'
     name.title = track.title
@@ -536,9 +535,9 @@ function retryPlayback() {
 function watchPlayback() {
   playbackLoading = true
   clearTimeout(playbackTimer)
-  const bvid = current()?.bvid
+  const audio = player.currentAudio
   playbackTimer = setTimeout(() => {
-    if (current()?.bvid === bvid && !media?.ready) {
+    if (player.currentAudio === audio && !player.playing) {
       playbackLoading = false
       if (retryPlayback()) return
       scheduleRecommendations()
@@ -562,7 +561,6 @@ function startTrack(nextIndex, retry = false) {
   $('player-status').textContent = '正在连接 B 站音频…'
   renderTransport()
   applyPlaybackMode()
-  watchPlayback()
   player.play(nextIndex)
 }
 window.addEventListener('listen1-error', event => { $('player-status').textContent = `播放失败：${event.detail}` })
@@ -588,15 +586,18 @@ window.addEventListener('listen1-player', event => {
     clearTimeout(playbackTimer)
     if (retryPlayback()) return
     scheduleRecommendations()
-    $('player-status').textContent = '所选歌曲暂时无法播放，点击播放重试或查看原视频。'
+    const reason = { resolve: '无法获取音源', load: '音频加载失败', play: '无法开始播放' }[data?.stage] ?? '暂时无法播放'
+    $('player-status').textContent = `${reason}，点击播放重试或查看原视频。`
+    renderTransport()
   }
   if (type !== 'BG_PLAYER:PLAY_STATE' && type !== 'BG_PLAYER:FRAME_UPDATE') return
   if (!current() || toListen1(current()).id !== player.currentAudio?.id) return
   const howl = player.currentHowl
   media = { ready: howl?.state() === 'loaded', paused: !player.playing, ended: false,
     currentTime: audioTime(player), duration: howl?.duration() || 0 }
-  if (media.ready) { playbackLoading = false; clearTimeout(playbackTimer) }
+  if (player.playing) { playbackLoading = false; clearTimeout(playbackTimer) }
   if (type === 'BG_PLAYER:PLAY_STATE' && data.reason === 'Playing' && current()) {
+    clearTimeout(playbackRetryTimer)
     $('player-status').textContent = ''
     const track = current()
     library.history = [track, ...library.history.filter(item => item.bvid !== track.bvid)].slice(0, 100)
@@ -672,7 +673,7 @@ function renderRecommendations() {
     (tracks.length ? `${recommendationCategories[recommendationCategory].label} · 10万+播放 · 后续已缓存 ${Math.floor(pending / 12)} 批${recommendationRequest ? ' · 正在补充' : ''}` : recommendationRequest ? '正在后台寻找新的歌曲…' : '正在准备你的专属推荐…')
   $('recommendation-list').replaceChildren(...tracks.map((track, position) => {
     const item = node('li', 'recommendation-card')
-    const control = button(`播放推荐 ${track.title}`, () => playRecommendations(tracks, position))
+    const control = button(`播放推荐 ${track.title}`, () => playTracks(tracks, position))
     control.className = 'recommendation-cover'
     const image = node('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.fetchPriority = 'low'; image.referrerPolicy = 'no-referrer'
     const originalCover = coverUrl(track.cover)?.replace(/@.*$/, '')
@@ -684,7 +685,7 @@ function renderRecommendations() {
     const playMark = node('span', 'recommendation-play-mark'); playMark.innerHTML = icon('play')
     control.setAttribute('aria-label', `播放推荐 ${track.title}`)
     control.replaceChildren(image, playMark)
-    const title = button(displayTitle(track), () => playRecommendations(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
+    const title = button(displayTitle(track), () => playTracks(tracks, position)); title.className = 'recommendation-name'; title.title = track.title
     const seedTitle = lyricCache[track.recommendation?.bvid]?.title || track.recommendation?.title || ''
     const reason = node('p', 'recommendation-reason', `B站 ${formatPlayCount(track.plays)}播放 · ${track.recommendation?.source || '曲库'}`)
     reason.title = `${reason.textContent} · ${seedTitle}`
@@ -701,7 +702,7 @@ function renderRecommendations() {
     $('recommendation-list').append(empty)
   }
 }
-function playRecommendations(tracks, position = 0) {
+function playTracks(tracks, position = 0) {
   if (!tracks.length) return
   pauseRecommendations()
   queue = [...tracks]; index = -1
@@ -792,7 +793,7 @@ function rememberRecommendations() {
   try { localStorage.setItem(`${storageKey}:recommendation-seen`, JSON.stringify(recommendationSeen)) } catch { /* Keep session exclusions if storage is full. */ }
 }
 window.addEventListener('pagehide', () => { rememberRecommendations(); cacheRecommendations() })
-$('recommendation-play').onclick = () => playRecommendations(recommendationDisplayed)
+$('recommendation-play').onclick = () => playTracks(recommendationDisplayed)
 $('recommendation-refresh').onclick = () => {
   if (!advanceRecommendations()) {
     recommendationWaiting = true
@@ -1068,18 +1069,28 @@ $('play').onclick = () => {
 $('current-favorite').innerHTML = icon('heart')
 $('current-favorite').onclick = () => { if (current()) toggleFavorite(current()) }
 $('current-add').onclick = () => { if (current()) playlistDialog(current()) }
+const playlistModeButtons = document.querySelectorAll('[data-playback-mode]')
 function applyPlaybackMode() {
   player.loop_mode = mode === 'shuffle' ? 2 : mode === 'single' ? 1 : 0
   $('mode').textContent = modeLabel[mode]
   $('mode').setAttribute('aria-label', `全局播放模式：${modeLabel[mode]}`)
+  for (const control of playlistModeButtons) {
+    control.setAttribute('aria-pressed', String(control.dataset.playbackMode === mode))
+  }
 }
-applyPlaybackMode()
-$('mode').onclick = () => {
-  mode = modes[(modes.indexOf(mode) + 1) % modes.length]
-  $('mode').textContent = modeLabel[mode]
-  $('mode').setAttribute('aria-label', `全局播放模式：${modeLabel[mode]}`)
+function setPlaybackMode(nextMode) {
+  mode = nextMode
   applyPlaybackMode()
   localStorage.setItem('bili-music-mode', mode)
+}
+applyPlaybackMode()
+$('mode').onclick = () => setPlaybackMode(modes[(modes.indexOf(mode) + 1) % modes.length])
+for (const control of playlistModeButtons) {
+  control.onclick = () => setPlaybackMode(control.dataset.playbackMode)
+}
+$('playlist-play-all').onclick = () => {
+  const tracks = visibleTracks()
+  playTracks(tracks, mode === 'shuffle' ? Math.floor(Math.random() * tracks.length) : 0)
 }
 $('seek').oninput = () => {
   seeking = true

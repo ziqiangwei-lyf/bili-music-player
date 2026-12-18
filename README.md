@@ -6,13 +6,13 @@
 
 ## Listen1 核心
 
-直接引入 Listen1 Chrome Extension v2.33.0 的以下原始文件，未改写其搜索、选曲和播放算法：
+播放器基于 Listen1 Chrome Extension v2.33.0：
 
 - `public/vendor/listen1/bilibili.js`：Bilibili 搜索、结果解码、视频详情和 DASH 音轨解析。
-- `public/vendor/listen1/player_thread.js`：原版队列、切歌、单曲循环、随机和列表循环。
+- `public/vendor/listen1/player_thread.js`：沿用上游队列和播放模式，修复切歌后旧音频回调干扰当前歌曲的问题。
 - `public/vendor/listen1/howler.core.min.js`：原版 Howler，使用 `html5: true` 流式播放。
 
-来源提交、SHA-256 和 MIT 许可随应用一起打包，见 `public/vendor/listen1/UPSTREAM.json` 和 `LICENSE`。`npm test` 核对原文件散列并运行原适配器。
+来源提交、SHA-256 和 MIT 许可随应用一起打包，见 `public/vendor/listen1/UPSTREAM.json` 和 `LICENSE`。`npm test` 核对打包文件散列并运行原适配器和播放回归测试。
 
 `public/listen1-platform.js` 和 `src/listen1.js` 只连接原版全局接口、现有界面、存量曲库和运行平台。未注册其他音乐平台，也不自动搜索其他来源。
 

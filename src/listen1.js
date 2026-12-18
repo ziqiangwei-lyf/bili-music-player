@@ -83,7 +83,7 @@ window.listen1Bootstrap = async (track, success, failure) => {
     window.dispatchEvent(new CustomEvent('listen1-error', { detail: controller.signal.aborted ? '音频请求超时，请重试' : String(error.message || error) }))
     // Listen1's failure callback silently skips to another queue entry.
     // Keep the selected song and surface the failure so retry remains explicit.
-    window.dispatchEvent(new CustomEvent('listen1-player', { detail: { type: 'BG_PLAYER:PLAY_FAILED', data: String(error.message || error) } }))
+    window.dispatchEvent(new CustomEvent('listen1-player', { detail: { type: 'BG_PLAYER:PLAY_FAILED', data: { stage: 'resolve', id: track.id, error: String(error.message || error) } } }))
   } finally { clearTimeout(timer) }
 }
 export function searchMusic(keyword, page = 1, { signal } = {}) {

@@ -4,7 +4,13 @@
   "version": "2.33.0",
   "sha256": {
     "bilibili.js": "da8825aef10f98b2119a70a4270d430332abc9be5e594c40997a976367599da5",
-    "player_thread.js": "b7898126b0f08627ff5377e0ca062bf6b8e146e1d613454a86ea21df3c940bc8",
+    "player_thread.js": "d1511ed710bb623c7d5b14d6679b02ad8b86b43a040eb0cf0537d27741df6f30",
     "howler.core.min.js": "f05b3cd1d91b3f65552ec705ed4e3d85f02287d0823379c8a53fc6dd2439afb4"
+  },
+  "localPatches": {
+    "player_thread.js": {
+      "upstreamSha256": "b7898126b0f08627ff5377e0ca062bf6b8e146e1d613454a86ea21df3c940bc8",
+      "description": "Ignore callbacks from audio instances no longer selected and clean up only the failed instance."
+    }
   }
 }

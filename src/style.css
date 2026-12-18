@@ -228,3 +228,14 @@ dialog{color:var(--text);background:white;border:1px solid var(--line);border-ra
 
 
 .lyrics .lyric-line.active::before{display:none}
+
+.playlist-playback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block: 12px 4px; }
+.playlist-playback > button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.playlist-playback > button svg { display: block; width: 16px; height: 16px; }
+.playlist-modes { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--surface); border-radius: 10px; }
+.playlist-modes button { min-height: 44px; padding-inline: 10px; font-size: 12px; white-space: nowrap; }
+.playlist-modes button[aria-pressed="true"] { background: var(--red-soft); color: var(--red); font-weight: 650; }
+@media (max-width: 360px) {
+  .playlist-modes { width: 100%; }
+  .playlist-modes button { flex: 1; }
+}

@@ -270,13 +270,26 @@
       // Otherwise, setup and load a new Howl.
       const self = this;
       if (!data.howl) {
-        data.howl = new Howl({
+        // Howler queues callbacks, so a callback can run after the queue has advanced.
+        const isCurrent = () => self.currentAudio === data && data.howl === howl;
+        const fail = (stage, error) => {
+          if (!isCurrent()) return;
+          data.howl = null;
+          delete self._media_uri_list[data.id];
+          howl.unload();
+          playerSendMessage(self.mode, {
+            type: 'BG_PLAYER:PLAY_FAILED',
+            data: { stage, error, id: data.id },
+          });
+        };
+        const howl = new Howl({
           src: [self._media_uri_list[data.url || data.id]],
           format: 'mp3', // bypass Howl checking url extension, issue #1200
           volume: 1,
           mute: self.muted,
           html5: true, // Force to HTML5 so that the audio can stream in (best for large files).
           onplay() {
+            if (!isCurrent()) return;
             if ('mediaSession' in navigator) {
               const { mediaSession } = navigator;
               mediaSession.playbackState = 'playing';
@@ -300,10 +313,12 @@
             self.sendPlayingEvent('Playing');
           },
           onload() {
+            if (!isCurrent()) return;
             self.currentAudio.disabled = false;
             self.sendPlayingEvent('Loaded');
           },
           onend() {
+            if (!isCurrent()) return;
             switch (self.loop_mode) {
               case 2:
                 self.skip('random');
@@ -321,34 +336,24 @@
             self.sendPlayingEvent('Ended');
           },
           onpause() {
-            navigator.mediaSession.playbackState = 'paused';
+            if (!isCurrent()) return;
+            if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused';
             self.sendPlayingEvent('Paused');
           },
           onstop() {
+            if (!isCurrent()) return;
             self.sendPlayingEvent('Stopped');
           },
           onseek() {},
           onvolume() {},
           onloaderror(id, err) {
-            playerSendMessage(this.mode, {
-              type: 'BG_PLAYER:PLAY_FAILED',
-              data: err,
-            });
-            self.currentAudio.disabled = true;
-            self.sendPlayingEvent('err');
-            self.currentHowl.unload();
-            data.howl = null;
-            delete self._media_uri_list[data.id];
+            fail('load', err);
           },
           onplayerror(id, err) {
-            playerSendMessage(this.mode, {
-              type: 'BG_PLAYER:PLAY_FAILED',
-              data: err,
-            });
-            self.currentAudio.disabled = true;
-            self.sendPlayingEvent('err');
+            fail('play', err);
           },
         });
+        data.howl = howl;
       }
 
       if (playNow) {

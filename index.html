@@ -51,8 +51,17 @@
       </section>
       <section class="collection" aria-labelledby="collection-title">
         <div class="section-heading"><div><h2 id="collection-title">搜索结果</h2><p id="collection-status" role="status">搜一首喜欢的歌，开始今天的音乐。</p></div><div class="playlist-actions"><button id="playlist-import" class="outline" hidden>导入歌单</button><button id="playlist-export" class="outline" hidden disabled>导出歌单</button><button id="playlist-new" class="outline" hidden>＋ 新建歌单</button></div></div>
-        <div id="playlist-tools" class="playlist-tools" hidden><span id="playlist-selected-name"></span><div><button id="playlist-like-all" class="outline" type="button">全部添加到喜欢</button><button id="playlist-copy-all" class="outline" type="button">全部添加到其他歌单</button><button id="playlist-delete" class="playlist-delete" type="button">删除歌单</button></div></div>
         <ul id="playlist-list" class="playlist-list" hidden></ul>
+        <div id="playlist-playback" class="playlist-playback" hidden>
+          <button id="playlist-play-all" class="outline" type="button"><span data-icon="play" aria-hidden="true"></span>播放全部</button>
+          <div class="playlist-modes" role="group" aria-label="播放模式">
+            <button type="button" data-playback-mode="loop" aria-pressed="false">列表循环</button>
+            <button type="button" data-playback-mode="shuffle" aria-pressed="false">随机播放</button>
+            <button type="button" data-playback-mode="single" aria-pressed="false">单曲循环</button>
+          </div>
+        </div>
+        <div id="playlist-tools" class="playlist-tools" hidden><span id="playlist-selected-name"></span><div><button id="playlist-like-all" class="outline" type="button">全部添加到喜欢</button><button id="playlist-copy-all" class="outline" type="button">全部添加到其他歌单</button><button id="playlist-delete" class="playlist-delete" type="button">删除歌单</button></div></div>
+
         <div class="list-heading" id="list-heading" hidden><span>歌曲</span><span>收藏 / 歌单</span></div>
         <ul id="tracks" class="track-list"></ul>
         <div id="collection-empty" class="collection-empty"><span data-icon="headphones"></span><p>下一首喜欢的歌，正在等你发现</p></div>
