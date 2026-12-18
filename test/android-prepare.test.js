@@ -23,6 +23,8 @@ test('Android preparation preserves the manifest and installs the update bridge 
   assert.equal((manifest.match(/ACCESS_NETWORK_STATE/g)||[]).length,1)
   assert.equal((manifest.match(/UpdateInstallReceiver/g)||[]).length,1)
   assert.equal((manifest.match(/foregroundServiceType="mediaPlayback"/g)||[]).length,1)
+  assert.equal((manifest.match(/androidx\.media3\.session\.MediaSessionService/g)||[]).length,1)
+  assert.match(manifest, /<service[^>]*PlaybackService[^>]*><intent-filter><action android:name="androidx\.media3\.session\.MediaSessionService"\/><\/intent-filter><\/service>/)
   assert.equal((manifest.match(/FOREGROUND_SERVICE_MEDIA_PLAYBACK/g)||[]).length,1)
   assert.match(manifest, /android:name="\.MainActivity"/)
   const gradle = await readFile(join(root,'src-tauri/gen/android/app/build.gradle.kts'),'utf8')

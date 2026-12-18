@@ -13,7 +13,7 @@ for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBA
   if (!xml.includes(`"${name}"`)) xml = xml.replace('<application', `<uses-permission android:name="${name}"/><application`)
 }
 if (!xml.includes('.PlaybackService')) {
-  xml = xml.replace('</application>', '<service android:name="com.robin.bilimusic.sync.PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback"/></application>')
+  xml = xml.replace('</application>', '<service android:name="com.robin.bilimusic.sync.PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback"><intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter></service></application>')
 }
 await writeFile(manifest, xml)
 await mkdir(new URL('res/xml/', base), { recursive: true })

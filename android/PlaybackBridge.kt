@@ -19,9 +19,14 @@ class PlaybackBridge(private val activity: Activity) {
     private var connection: ListenableFuture<MediaController>? = null
 
     fun dispatch(invoke: Invoke, payload: String) = activity.runOnUiThread {
-        val future = connection ?: MediaController.Builder(
-            activity, SessionToken(activity, ComponentName(activity, PlaybackService::class.java))
-        ).buildAsync().also { connection = it }
+        val future = try {
+            connection ?: MediaController.Builder(
+                activity, SessionToken(activity, ComponentName(activity, PlaybackService::class.java))
+            ).buildAsync().also { connection = it }
+        } catch (error: Exception) {
+            invoke.reject(error.message ?: "无法连接安卓播放服务")
+            return@runOnUiThread
+        }
         future.addListener({
             try {
                 val controller = future.get()
