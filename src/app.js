@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { songTitle } from './track-title.js'
 import { videoPage } from './bilibili.js'
-import { searchMusic, relatedMusic, categoryMusic, toListen1, coverUrl, player } from './listen1.js'
+import { searchMusic, relatedMusic, categoryMusic, toListen1, coverUrl, androidPlayback, player } from './listen1.js'
 import { lyricFill, lyricIndex, seekWithoutRestart, hasWordTimings, audioTime } from './playback.js'
 import { createLyricsLookup, lyricsCacheMatchesDuration } from './lyrics.js'
 import { hasJapaneseLyrics, prepareSimplifiedLyrics, simplifiedLyricsReady, displayLyricText } from './lyric-display.js'
